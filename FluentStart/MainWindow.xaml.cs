@@ -18,7 +18,7 @@ namespace FluentStart;
 
 public partial class MainWindow : Window
 {
-    private const double RailWidth = TileLayout.Rail, ListWidth = TileLayout.ListPane, BaseMargin = 12, MinHeightDip = 480;
+    private const double RailWidth = TileLayout.Rail, BaseMargin = 12, MinHeightDip = 480;
 
     private readonly StartModel _model;
     private readonly Settings _settings;
@@ -54,7 +54,7 @@ public partial class MainWindow : Window
     private IntPtr _foregroundOnShow;
     private readonly SearchPageModel _search;
     private bool _searchVisible;
-    private bool _showTiles;   // which pane is active when only one is shown
+    private bool _showTiles;   // which section is showing: the tiles (true) or the all-apps list
 
     public bool AllowClose { get; set; }
     public event Action? MenuShowing;
@@ -62,7 +62,6 @@ public partial class MainWindow : Window
     public event Action? TaskbarCreated;
 
     private static bool AnimationsEnabled => Motion.Enabled;
-    private bool SinglePane => _settings.ViewMode != StartViewMode.Both;
 
     private double _maxWidthDip = double.MaxValue;   // work-area limits of the monitor the menu opened on (for resize snapping)
     private int _maxHeightPx = int.MaxValue;
@@ -128,11 +127,18 @@ public partial class MainWindow : Window
         ApplyAppearance(dark);
     }
 
+    /// <summary>
+    /// True while the user drags a window edge. The width snaps to whole tile columns, so the pointer is usually outside the window while
+    /// the button is still down - which the "clicked outside" checks below used to read as a click outside Start and hide it.
+    /// </summary>
+    private bool _sizeMoving;
+
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
         if (_taskbarCreatedMsg != 0 && (uint)msg == _taskbarCreatedMsg) TaskbarCreated?.Invoke();
-        else if ((uint)msg == NativeMethods.WM_SIZING) { OnSizing(wParam.ToInt32(), lParam); handled = true; return (IntPtr)1; }
-        else if ((uint)msg == NativeMethods.WM_EXITSIZEMOVE) OnSizeEnded();
+        else if ((uint)msg == NativeMethods.WM_ENTERSIZEMOVE) _sizeMoving = true;
+        else if ((uint)msg == NativeMethods.WM_SIZING) { _sizeMoving = true; OnSizing(wParam.ToInt32(), lParam); handled = true; return (IntPtr)1; }
+        else if ((uint)msg == NativeMethods.WM_EXITSIZEMOVE) { _sizeMoving = false; _hideConditionSince = DateTime.MinValue; OnSizeEnded(); }
         return IntPtr.Zero;
     }
 
@@ -161,8 +167,8 @@ public partial class MainWindow : Window
             return;
         }
 
-        int cols = TileLayout.Nearest((rc.Right - rc.Left) / s, SinglePane, _maxWidthDip);
-        int targetW = (int)Math.Round(TileLayout.WidthFor(cols, SinglePane) * s);
+        int cols = TileLayout.Nearest((rc.Right - rc.Left) / s, _maxWidthDip);
+        int targetW = (int)Math.Round(TileLayout.WidthFor(cols) * s);
         bool leftEdge = edge is 1 or 4 or 7;                 // WMSZ_LEFT, TOPLEFT, BOTTOMLEFT
         if (leftEdge) rc.Left = rc.Right - targetW; else rc.Right = rc.Left + targetW;
 
@@ -172,7 +178,7 @@ public partial class MainWindow : Window
         if (topEdge) rc.Top = rc.Bottom - h; else rc.Bottom = rc.Top + h;
 
         Marshal.StructureToPtr(rc, lParam, false);
-        if (cols != _model.TileColumns) _model.TileColumns = cols;   // tiles reflow while dragging
+        if (cols != _model.TileColumns) { _model.TileColumns = cols; UpdateSearchAlignment(); }   // tiles reflow while dragging
     }
 
     private void OnSizeEnded()
@@ -208,11 +214,12 @@ public partial class MainWindow : Window
         _isClosing = false;
         _folderAnimating = false;
         _suppressHide = false;
+        _sizeMoving = false;   // never let a missed WM_EXITSIZEMOVE leave the menu un-dismissable
         _hideConditionSince = DateTime.MinValue;
         JumpOverlay.Visibility = Visibility.Collapsed;
         SetRailExpanded(false, animate: false);
         ResetScrollModeOnOpen();
-        _showTiles = ScrollMode ? _scrollModeTiles : _settings.ViewMode == StartViewMode.TilesOnly;
+        _showTiles = _scrollModeTiles;
         ApplyViewMode(animate: false);
         UpdateRailButtonVisibility();
         PositionWindow();
@@ -226,26 +233,30 @@ public partial class MainWindow : Window
         Show();
         NativeMethods.ForceForeground(_hwnd);
         Activate();
-        // The search box always owns the keyboard when the menu opens (Start button, Windows key or search hotkey), so typing
-        // goes straight into it. Without a focused element the first keystrokes had nowhere reliable to land.
-        bool selectAll = SearchOnShow;
+        // The menu always opens in a clean state: no element is focused, so no caret blinks in the search box (WPF otherwise hands keyboard
+        // focus back to whatever was logically focused when the menu last closed, e.g. a search box that was clicked). The window itself holds
+        // focus so keystrokes still arrive, and Window_PreviewTextInput forwards typed text into the search box. Only the search hotkey
+        // (SearchOnShow) opens with the search box focused and its text selected.
+        bool focusSearch = SearchOnShow;
         SearchOnShow = false;
         Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
         {
             if (!IsVisible) return;
-            SearchBox.Focus();
-            Keyboard.Focus(SearchBox);
-            if (selectAll) SearchBox.SelectAll();
-            else SearchBox.CaretIndex = SearchBox.Text.Length;
+            if (focusSearch)
+            {
+                SearchBox.Focus();
+                Keyboard.Focus(SearchBox);
+                SearchBox.SelectAll();
+            }
+            else
+            {
+                FocusManager.SetFocusedElement(this, this);
+                Keyboard.Focus(this);
+            }
         }));
 
         _model.CollapseAll();   // like the native list, folders start collapsed each time
-        if (ScrollMode) RestoreScrollModeOffset();
-        else
-        {
-            var first = _model.AppsView.Cast<ListRow>().FirstOrDefault();
-            if (first != null) AppList.ScrollIntoView(first);
-        }
+        RestoreScrollModeOffset();
 
         // One entrance for the whole surface: fade (Fast) + slide up (Normal), both Fast Out / Slow In.
         Motion.Run(RootGrid, OpacityProperty, 1, Motion.Fast, Motion.Enter, from: 0);
@@ -258,7 +269,7 @@ public partial class MainWindow : Window
     {
         if (_isClosing) return;
         bool wasVisible = IsVisible;
-        if (ScrollMode) SaveScrollModeOffset();
+        SaveScrollModeOffset();
         CancelScrollModeTransition();
         _isClosing = wasVisible;
         _closeStarted = Stopwatch.GetTimestamp();
@@ -272,7 +283,7 @@ public partial class MainWindow : Window
 
         Cleanup("drag", AbortDrag);
         Cleanup("tile press", () => ReleaseTilePress(instant: true));
-        Cleanup("folder overlay", () => CloseFolderOverlay(instant: true));
+        Cleanup("folders", CloseAllFoldersNow);   // folders start closed each time the menu opens
         Cleanup("scrolling", CancelAllScroll);
         _suppressHide = false;
         Cleanup("edits", _model.CancelEdits);
@@ -280,6 +291,7 @@ public partial class MainWindow : Window
         Cleanup("panes", () => EnforcePaneVisibility());
         Cleanup("rail", () => SetRailExpanded(false, animate: false));
         Cleanup("search", ResetSearchUi);
+        Cleanup("focus", () => { FocusManager.SetFocusedElement(this, this); Keyboard.ClearFocus(); });   // do not carry the search box's focus into the next open
         Cleanup("flyouts", Flyout.CloseAll);
         Cleanup("shell menu", DisposeShellMenu);
         if (!wasVisible || !_isClosing) return;
@@ -342,8 +354,9 @@ public partial class MainWindow : Window
 
         // Saved size, reduced to the widest whole-tile width that fits this monitor (never a width that would cut a tile).
         _model.TileColumns = _settings.TileColumns;
-        _model.TileColumns = TileLayout.Fit(_model.TileColumns, SinglePane, _maxWidthDip);
-        _baseWidthDip = TileLayout.WidthFor(_model.TileColumns, SinglePane);
+        _model.TileColumns = TileLayout.Fit(_model.TileColumns, _maxWidthDip);
+        _baseWidthDip = TileLayout.WidthFor(_model.TileColumns);
+        UpdateSearchAlignment();
         _workRightPx = work.Right;
         _marginPx = margin;
         int w = (int)Math.Round(_baseWidthDip * s);
@@ -364,13 +377,13 @@ public partial class MainWindow : Window
     private void Window_Deactivated(object? sender, EventArgs e)
     {
         if (_suppressHide && Flyout.Root == null && _drag == null && !_modalBusy) _suppressHide = false;
-        if (_suppressHide) return;   // a context menu or drag is in progress
+        if (_suppressHide || _sizeMoving) return;   // a context menu, drag or window resize is in progress
 
         // Deactivation can fire transiently (notifications, focus glitches). Re-check shortly before hiding.
         Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
         {
             if (_isClosing || !IsVisible) return;
-            if (_suppressHide) return;
+            if (_suppressHide || _sizeMoving) return;
             if (IsActive) return;
             if (_railExpanded) SetRailExpanded(false, animate: false);
             HideMenu();
@@ -393,6 +406,7 @@ public partial class MainWindow : Window
         // abandoned without clearing it, Start could never be closed by clicking outside.
         if (_suppressHide && Flyout.Root == null && _drag == null && !_modalBusy) _suppressHide = false;
         if (_suppressHide) return;
+        if (_sizeMoving) { _hideConditionSince = DateTime.MinValue; return; }   // resizing: the pointer may be outside the snapped window
         if (Flyout.Root != null) return;   // a context menu is open
 
         // Detect a mouse button held/pressed outside the window.
@@ -429,10 +443,11 @@ public partial class MainWindow : Window
     {
         if (!IsVisible) return;
         if (_suppressHide && Flyout.Root == null && _drag == null && !_modalBusy) _suppressHide = false;
-        if (_suppressHide) return;
+        if (_suppressHide || _sizeMoving) return;
         if (Flyout.Root != null) return;   // let the flyout handle its own dismissal
         NativeMethods.GetWindowRect(_hwnd, out var rc);
-        if (x >= rc.Left && x <= rc.Right && y >= rc.Top && y <= rc.Bottom) return;
+        const int grab = 8;   // the resize handles can sit a few pixels outside the window rectangle
+        if (x >= rc.Left - grab && x <= rc.Right + grab && y >= rc.Top - grab && y <= rc.Bottom + grab) return;
         HideMenu();
     }
 
@@ -499,12 +514,6 @@ public partial class MainWindow : Window
 
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (FolderOverlay.Visibility == Visibility.Visible && e.Key == Key.Escape)
-        {
-            CloseFolderOverlay();
-            e.Handled = true;
-            return;
-        }
         if (_drag != null)   // a tile/app/group drag owns the keyboard: Esc cancels, everything else is ignored
         {
             if (e.Key == Key.Escape) CancelDrag();
@@ -576,7 +585,7 @@ public partial class MainWindow : Window
             }
 
             case Key.Down when ReferenceEquals(Keyboard.FocusedElement, SearchBox):
-                if (ScrollMode && _showTiles ? FocusFirstTile() : FocusList()) e.Handled = true;
+                if (_showTiles ? FocusFirstTile() : FocusList()) e.Handled = true;
                 break;
 
             case Key.Right when AppList.IsKeyboardFocusWithin:
@@ -755,7 +764,7 @@ public partial class MainWindow : Window
     private void Tile_Click(object sender, RoutedEventArgs e)
     {
         if (((FrameworkElement)sender).DataContext is not TileModel { App: { } a } tile || a.IsEditing) return;
-        if (tile.IsFolderTile) OpenFolderOverlay(tile, (FrameworkElement)sender);   // folder tile: show what is inside
+        if (tile.IsFolderTile) ToggleFolder(tile);   // folder tile: open / close its section
         else { Launch(a); HideMenu(); }
     }
 
@@ -1043,11 +1052,17 @@ public partial class MainWindow : Window
     private void SetRailExpanded(bool on, bool animate)
     {
         _railExpanded = on;
+        void ClearBackground() { RailGrid.ClearValue(Panel.BackgroundProperty); RailGrid.Background = Brushes.Transparent; }
         if (on) RailGrid.SetResourceReference(Panel.BackgroundProperty, "Brush.Overlay");
-        else { RailGrid.ClearValue(Panel.BackgroundProperty); RailGrid.Background = Brushes.Transparent; }
+        else if (!animate) ClearBackground();
+
         double to = on ? 220 : RailWidth;
-        if (animate) Motion.Run(RailGrid, WidthProperty, to, Motion.Fast, on ? Motion.Enter : Motion.Exit);
-        else Motion.Set(RailGrid, WidthProperty, to);
+        if (!animate) { Motion.Set(RailGrid, WidthProperty, to); return; }
+
+        // Both directions decelerate (Motion.Enter). Collapsing used the accelerating Exit curve, which barely moves the edge for the first
+        // half of the time: the labels (clipped by the rail's width) stayed readable long after the click, and the background, which was cleared
+        // at once, was already gone. Now the edge moves immediately, the labels are clipped with it, and the background leaves with the edge.
+        Motion.Run(RailGrid, WidthProperty, to, Motion.Fast, Motion.Enter, done: on ? null : () => { if (!_railExpanded) ClearBackground(); });
     }
 
     private void Rail_Click(object sender, RoutedEventArgs e)
@@ -1056,12 +1071,6 @@ public partial class MainWindow : Window
         switch (b.Tag as string)
         {
             case "top": SetRailExpanded(!_railExpanded, animate: true); break;
-            case "viewtoggle":
-                if (_searchVisible) SearchBox.Text = "";
-                _showTiles = !_showTiles;
-                ShowPane(_showTiles, animate: true);
-                UpdateToggleLabel();
-                break;
             case "docs": Open("explorer.exe", "shell:Personal"); break;
             case "pics": Open("explorer.exe", "shell:My Pictures"); break;
             case "settings": Open("ms-settings:"); break;
@@ -1093,17 +1102,16 @@ public partial class MainWindow : Window
 
 
 
-    // ---------- view mode: list + tiles, single-pane modes, or vertically navigated sections ----------
+    // ---------- layout: one scrolling pane, tiles then all apps ----------
 
-    /// <summary>Re-applies the view-mode setting (called when settings change while the menu is open).</summary>
+    /// <summary>Re-applies the layout after settings changed while the menu is open.</summary>
     public void ApplyViewSettings()
     {
-        if (_appliedScrollMode) SaveScrollModeOffset();
-        bool scrollLayoutChanged = _appliedScrollMode || ScrollMode;
-        if (scrollLayoutChanged) CancelScrollModeTransition();
-        _showTiles = ScrollMode ? _scrollModeTiles : _settings.ViewMode == StartViewMode.TilesOnly;
+        SaveScrollModeOffset();
+        CancelScrollModeTransition();
+        _showTiles = _scrollModeTiles;
         ApplyViewMode(animate: false);
-        if (_searchVisible && scrollLayoutChanged) SetPanesOpacity(0);
+        if (_searchVisible) SetPanesOpacity(0);
         UpdateRailButtonVisibility();
         if (IsVisible)
         {
@@ -1123,91 +1131,44 @@ public partial class MainWindow : Window
 
     private void ApplyViewMode(bool animate)
     {
-        _appliedScrollMode = ScrollMode;
         ConfigureScrollModePanning();
-        if (!SinglePane)
-        {
-            ListColumn.Width = new GridLength(ListWidth);
-            TilesColumn.Width = new GridLength(1, GridUnitType.Star);
-            Grid.SetColumn(TilesScroll, 2);
-            DetailColumn.Width = new GridLength(270);
-            ViewToggleButton.Visibility = Visibility.Collapsed;
-            Motion.Cancel(AppList, OpacityProperty);
-            Motion.Cancel(TilesScroll, OpacityProperty);
-            AppList.Visibility = Visibility.Visible;
-            TilesScroll.Visibility = Visibility.Visible;
-            if (!_searchVisible) { AppList.Opacity = 1; TilesScroll.Opacity = 1; }
-        }
-        else
-        {
-            ListColumn.Width = new GridLength(1, GridUnitType.Star);
-            TilesColumn.Width = new GridLength(0);
-            Grid.SetColumn(TilesScroll, 1);
-            DetailColumn.Width = new GridLength(0);
-            ViewToggleButton.Visibility = ScrollMode ? Visibility.Collapsed : Visibility.Visible;
-            ShowPane(_showTiles, animate);
-        }
-        UpdateToggleLabel();
+        ShowScrollModePane(_showTiles, animate);
         UpdateSectionButton();
-    }
-
-    private void UpdateToggleLabel()
-    {
-        // The button names the pane you would switch to.
-        ViewToggleGlyph.Text = _showTiles ? "\uE71D" : "\uE8A9";
-        ViewToggleLabel.Text = _showTiles ? "All apps" : "Tiles";
+        UpdateSearchAlignment();
     }
 
     /// <summary>
-    /// Sets pane visibility from the view mode and active single-pane section.
-    /// Called wherever a transition could have been interrupted, so a pane can never be left visible underneath the other
-    /// (the tiles drawn over the app list in Tiles-only mode).
+    /// The search box spans exactly the tile grid: its left edge on the left edge of the left-most tiles (column origin + 12 content margin
+    /// + 2 tile margin) and its right edge on the right edge of the right-most tiles (columns x 52 - 4 wide), on both the tiles and the
+    /// all-apps sections. While searching, the window widens to the search layout and the box spans all of it.
+    /// </summary>
+    private void UpdateSearchAlignment()
+    {
+        if (SearchHost == null) return;
+        if (!_searchVisible)
+        {
+            SearchHost.HorizontalAlignment = HorizontalAlignment.Left;
+            SearchHost.Margin = new Thickness(14, 8, 0, 12);
+            SearchHost.Width = _model.TileColumns * TilePanel.Cell - 4;
+        }
+        else
+        {
+            SearchHost.HorizontalAlignment = HorizontalAlignment.Stretch;
+            SearchHost.Margin = new Thickness(12, 8, 22, 12);   // right edge in line with the result rows's (and the tile grid's 22 DIP gap)
+            SearchHost.Width = double.NaN;
+        }
+    }
+
+    /// <summary>
+    /// Sets pane visibility from the active section.
+    /// Called wherever a transition could have been interrupted, so a section can never be left visible underneath the other.
     /// </summary>
     private void EnforcePaneVisibility(bool jumpOpen = true)
     {
         bool letterGridOpen = jumpOpen && JumpOverlay.Visibility == Visibility.Visible;
-        if (!SinglePane)
-        {
-            AppList.Visibility = letterGridOpen ? Visibility.Collapsed : Visibility.Visible;
-            TilesScroll.Visibility = Visibility.Visible;
-            return;
-        }
         AppList.Visibility = !_showTiles && !letterGridOpen ? Visibility.Visible : Visibility.Collapsed;
         TilesScroll.Visibility = _showTiles ? Visibility.Visible : Visibility.Collapsed;
-    }
-
-    private void ShowPane(bool tiles, bool animate)
-    {
-        if (ScrollMode)
-        {
-            ShowScrollModePane(tiles, animate);
-            return;
-        }
-        CancelAllScroll();
-        FrameworkElement show = tiles ? TilesScroll : AppList;
-        FrameworkElement hide = tiles ? AppList : TilesScroll;
-        Motion.Cancel(show, OpacityProperty);
-        Motion.Cancel(hide, OpacityProperty);
-
-        if (!animate || !AnimationsEnabled || !IsVisible)
-        {
-            hide.Visibility = Visibility.Collapsed;
-            show.Visibility = Visibility.Visible;
-            if (!_searchVisible) { show.Opacity = 1; hide.Opacity = 1; }
-            return;
-        }
-
-        // Outgoing pane leaves with the standard exit; the incoming pane then enters sliding in from the side.
-        Motion.FadeOut(hide, () =>
-        {
-            hide.Visibility = Visibility.Collapsed;
-            Motion.Set(hide, OpacityProperty, 1);
-            Motion.Set(show, OpacityProperty, 0);
-            show.Visibility = Visibility.Visible;
-            Motion.EnterX(show);
-            if (_searchVisible) Motion.Set(show, OpacityProperty, 0);
-            EnforcePaneVisibility();
-        });
+        UpdateSearchAlignment();
     }
 
     // ---------- search page ----------
@@ -1284,10 +1245,11 @@ public partial class MainWindow : Window
         _searchVisible = show;
         if (show) CancelScrollModeTransition();
         UpdateSectionButton();
+        UpdateSearchAlignment();
 
         SetSearchExpanded(show);
         EnforcePaneVisibility();
-        if (show) CloseFolderOverlay(instant: true);
+        if (show) CloseAllFoldersNow();
 
         if (show)
         {

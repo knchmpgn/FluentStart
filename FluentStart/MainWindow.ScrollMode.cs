@@ -12,8 +12,7 @@ namespace FluentStart;
 
 public partial class MainWindow
 {
-    private bool ScrollMode => _settings.ViewMode == StartViewMode.Scroll;
-    private bool _appliedScrollMode;
+    // Start has one layout: the tiles, then (scrolling down) the all-apps list, one section at a time in a single pane.
     private bool _scrollModeTiles = true;
     private double _scrollModeTilesOffset, _scrollModeListOffset;
     private bool _sectionTransition;
@@ -36,24 +35,15 @@ public partial class MainWindow
 
     private void ConfigureScrollModePanning()
     {
-        if (ScrollMode)
-        {
-            ScrollViewer.SetPanningMode(TilesScroll, PanningMode.VerticalOnly);
-            ScrollViewer.SetPanningMode(AppList, PanningMode.VerticalOnly);
-            if (_appListScrollViewer != null) ScrollViewer.SetPanningMode(_appListScrollViewer, PanningMode.VerticalOnly);
-        }
-        else
-        {
-            TilesScroll.ClearValue(ScrollViewer.PanningModeProperty);
-            AppList.ClearValue(ScrollViewer.PanningModeProperty);
-            _appListScrollViewer?.ClearValue(ScrollViewer.PanningModeProperty);
-        }
+        ScrollViewer.SetPanningMode(TilesScroll, PanningMode.VerticalOnly);
+        ScrollViewer.SetPanningMode(AppList, PanningMode.VerticalOnly);
+        if (_appListScrollViewer != null) ScrollViewer.SetPanningMode(_appListScrollViewer, PanningMode.VerticalOnly);
     }
 
     private bool CanNavigateSections =>
-        ScrollMode && IsVisible && !_isClosing && !_searchVisible &&
+        IsVisible && !_isClosing && !_searchVisible &&
         JumpOverlay.Visibility != Visibility.Visible &&
-        FolderOverlay.Visibility != Visibility.Visible && _drag == null && Flyout.Root == null;
+        _drag == null && Flyout.Root == null;
 
     private bool IsSectionInput(DependencyObject? source, bool wheel = false)
     {
@@ -173,7 +163,6 @@ public partial class MainWindow
 
     private void ResetScrollModeOnOpen()
     {
-        if (!ScrollMode) return;
         _scrollModeTiles = _showTiles = true;
         _scrollModeTilesOffset = 0;
         _scrollModeListOffset = 0;   // the app list always starts at the top on open, not wherever it was left
@@ -186,7 +175,7 @@ public partial class MainWindow
 
     private void SwitchScrollSection(bool tiles, bool pointerDriven = false)
     {
-        if (!ScrollMode || tiles == _showTiles) return;
+        if (tiles == _showTiles) return;
         _pointerDrivenSectionSwitch = pointerDriven;
         SaveScrollModeOffset();
         _scrollModeTiles = _showTiles = tiles;
@@ -209,7 +198,7 @@ public partial class MainWindow
         int generation = _menuGeneration;
         Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
         {
-            if (!ScrollMode || !IsVisible || _isClosing || _showTiles != tiles || generation != _menuGeneration) return;
+            if (!IsVisible || _isClosing || _showTiles != tiles || generation != _menuGeneration) return;
             var viewer = ActiveSectionViewer;
             if (viewer == null) return;
             double offset = tiles ? _scrollModeTilesOffset : _scrollModeListOffset;
@@ -270,7 +259,7 @@ public partial class MainWindow
     private void UpdateSectionButton()
     {
         if (SectionButton == null) return;
-        bool visible = ScrollMode && !_searchVisible && JumpOverlay.Visibility != Visibility.Visible;
+        bool visible = !_searchVisible && JumpOverlay.Visibility != Visibility.Visible;
         SectionButton.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
         Grid.SetRow(SectionButton, _showTiles ? 2 : 0);
         SectionButton.Margin = new Thickness(0, _showTiles ? 0 : 8, 0, 0);

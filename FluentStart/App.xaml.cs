@@ -301,7 +301,7 @@ public partial class App : Application
     {
         ApplyTheme();
         _model.TileColumns = _settings.TileColumns;
-        _model.UseIconColors = _settings.TileColorsFromIcons && !SystemParameters.HighContrast;
+        _model.UseIconColors = !SystemParameters.HighContrast;
         _model.ShowTileNames = _settings.ShowTileNames;
         _win.ApplyAppearance(_dark);
         _settingsWin?.ReapplyAppearance();
@@ -367,11 +367,10 @@ public partial class App : Application
             Resources["Brush.AccentTile"] = SystemColors.HighlightBrush;
         }
 
-        // Tile labels: white on icon-derived (darkened) tiles, otherwise whatever reads on the accent tile.
-        bool iconColors = _settings.TileColorsFromIcons && !SystemParameters.HighContrast;
-        Resources["Brush.TileLabel"] = iconColors ? Brushes.White
-            : SystemParameters.HighContrast ? SystemColors.HighlightTextBrush
-            : Frozen(AccentPalette.On(accent.Accent));
+        // Default tile label = black or white, whichever contrasts more with the accent tile. Tiles with their own colour (from the icon or
+        // picked in the menu) set their label per tile in MainWindow.xaml.
+        Resources["Brush.TileLabel"] = SystemParameters.HighContrast ? SystemColors.HighlightTextBrush
+            : Frozen(TileColors.OnColor(accent.Accent));
     }
 
     /// <summary>

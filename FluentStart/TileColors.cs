@@ -55,13 +55,19 @@ public static class TileColors
         return brush;
     }
 
-    /// <summary>White or black text, whichever reads better on the colour (relative luminance, biased towards white like Windows tiles).</summary>
-    public static Brush LabelOn(string? value)
+    /// <summary>
+    /// Black or white, whichever has the higher WCAG contrast ratio against <paramref name="background"/>.
+    /// Contrast with white is 1.05 / (L + 0.05) and with black (L + 0.05) / 0.05, which cross at L = sqrt(1.05 * 0.05) - 0.05 (about 0.179).
+    /// </summary>
+    public static Color OnColor(Color background)
     {
-        var c = TryParse(value);
-        if (c == null) return Brushes.White;
         static double Lin(byte v) { double s = v / 255.0; return s <= 0.03928 ? s / 12.92 : Math.Pow((s + 0.055) / 1.055, 2.4); }
-        double luminance = 0.2126 * Lin(c.Value.R) + 0.7152 * Lin(c.Value.G) + 0.0722 * Lin(c.Value.B);
-        return luminance > 0.45 ? Brushes.Black : Brushes.White;
+        double luminance = 0.2126 * Lin(background.R) + 0.7152 * Lin(background.G) + 0.0722 * Lin(background.B);
+        return 1.05 / (luminance + 0.05) >= (luminance + 0.05) / 0.05 ? Colors.White : Colors.Black;
     }
+
+    /// <summary>The label brush (black or white) that reads best on the colour; white when the colour is missing.</summary>
+    public static Brush LabelOn(Color background) => OnColor(background) == Colors.Black ? Brushes.Black : Brushes.White;
+
+    public static Brush LabelOn(string? value) => TryParse(value) is Color c ? LabelOn(c) : Brushes.White;
 }

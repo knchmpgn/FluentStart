@@ -10,7 +10,8 @@ using System.Windows.Threading;
 
 namespace FluentStart;
 
-public sealed record TileData(string Id, TileSize Size, string? Color = null, string? Name = null, List<string>? Items = null, int? X = null, int? Y = null, bool Accent = false);
+// Items: the app ids of a folder saved by older versions (all Small); Children: the folder's tiles with their own sizes, colours and positions.
+public sealed record TileData(string Id, TileSize Size, string? Color = null, string? Name = null, List<string>? Items = null, int? X = null, int? Y = null, bool Accent = false, List<TileData>? Children = null);
 public sealed record GroupData(string Name, List<TileData> Tiles);
 public sealed record UsageEntry(int Count, DateTime Last);
 public sealed record Bundle(Dictionary<string, string> Renames, List<GroupData> Groups, List<string>? Hidden = null);
@@ -107,7 +108,7 @@ public sealed class StartModel : Observable
         {
             if (!Set(ref _showTileNames, value)) return;
             TileModel.NamesVisible = value;
-            foreach (var g in Groups) foreach (var tile in g.Tiles) tile.RefreshLabel();
+            foreach (var tile in AllTiles()) tile.RefreshLabel();
         }
     }
     private bool _showTileNames = true;
@@ -163,20 +164,8 @@ public sealed class StartModel : Observable
 
         TileColumns = settings.TileColumns;
         // Migrate tiles that were saved without explicit positions (older files) into a packed layout.
-        foreach (var g in Groups)
-        {
-            if (!g.Tiles.Any(t => t.Column < 0 || t.Row < 0)) continue;
-            var sizes = g.Tiles.Select(t => TilePacker.CellSize(t.Size)).ToList();
-            var positions = TilePacker.Pack(sizes, TileColumns, out _);
-            for (int i = 0; i < g.Tiles.Count && i < positions.Count; i++)
-            {
-                g.Tiles[i].Column = positions[i].X;
-                g.Tiles[i].Row = positions[i].Y;
-            }
-            foreach (var t in g.Tiles) if (t.Column < 0) t.Column = 0;
-            foreach (var t in g.Tiles) if (t.Row < 0) t.Row = 0;
-        }
-        UseIconColors = settings.TileColorsFromIcons && !System.Windows.SystemParameters.HighContrast;
+        foreach (var g in AllGroups().ToList()) PackMissingPositions(g);
+        UseIconColors = !System.Windows.SystemParameters.HighContrast;
         ShowTileNames = settings.ShowTileNames;
 
         _usageSaveTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
@@ -355,18 +344,28 @@ public sealed class StartModel : Observable
         if (!structure) RefreshSections();
     }
 
+    /// <summary>Gives tiles without a saved position (older files) a packed one.</summary>
+    private void PackMissingPositions(TileGroup g)
+    {
+        if (!g.Tiles.Any(t => t.Column < 0 || t.Row < 0)) return;
+        var sizes = g.Tiles.Select(t => TilePacker.CellSize(t.Size)).ToList();
+        var positions = TilePacker.Pack(sizes, TileColumns, out _);
+        for (int i = 0; i < g.Tiles.Count && i < positions.Count; i++)
+        {
+            g.Tiles[i].Column = positions[i].X;
+            g.Tiles[i].Row = positions[i].Y;
+        }
+        foreach (var t in g.Tiles) if (t.Column < 0) t.Column = 0;
+        foreach (var t in g.Tiles) if (t.Row < 0) t.Row = 0;
+    }
+
     /// <summary>Links tiles to their apps (null if not installed) and refreshes IsPinned flags.</summary>
     private void ResolveTiles()
     {
         var pinned = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var t in Groups.SelectMany(g => g.Tiles))
+        foreach (var t in AllTiles().ToList())
         {
-            if (t.IsFolderTile)
-            {
-                foreach (var id in t.ChildIds!) pinned.Add(id);
-                EnsureFolderApp(t);
-                continue;
-            }
+            if (t.IsFolderTile) { EnsureFolderApp(t); continue; }
             t.App = _byId.TryGetValue(t.AppId, out var a) ? a : null;
             pinned.Add(t.AppId);
         }
@@ -374,20 +373,54 @@ public sealed class StartModel : Observable
     }
 
     // ---------- folder tiles ----------
+    // A folder tile owns a TileGroup (TileModel.Items): its apps are ordinary tiles in a grid of their own, Small by default and resizable.
+    // The Start menu's groups and those folder grids are handled by the same code wherever possible (see AllGroups / GroupOf).
 
     private readonly HashSet<string> _hookedFolderIcons = new();
 
     public AppEntry? FindApp(string id) => _byId.TryGetValue(id, out var a) ? a : null;
 
+    /// <summary>Every tile grid: the groups, then the grid inside each folder tile.</summary>
+    private IEnumerable<TileGroup> AllGroups()
+    {
+        foreach (var g in Groups)
+        {
+            yield return g;
+            foreach (var t in g.Tiles)
+                if (t.IsFolderTile) yield return t.Items!;
+        }
+    }
+
+    /// <summary>Every tile, including folder tiles and the tiles inside them.</summary>
+    private IEnumerable<TileModel> AllTiles() => AllGroups().SelectMany(g => g.Tiles);
+
+    /// <summary>The tile grid (group or folder grid) that holds the tile.</summary>
+    internal TileGroup? GroupOf(TileModel tile) => AllGroups().FirstOrDefault(g => g.Tiles.Contains(tile));
+
+    /// <summary>The ordinary (non-folder) tile for the app, wherever it is, including inside a folder.</summary>
+    internal TileModel? FindTile(string appId) => TileOfApp(appId);
+
+    private TileModel? TileOfApp(string appId) =>
+        AllTiles().FirstOrDefault(t => !t.IsFolderTile && string.Equals(t.AppId, appId, StringComparison.OrdinalIgnoreCase));
+
     /// <summary>The folder tile that contains the app, if any.</summary>
     public TileModel? FolderOf(string appId) =>
-        Groups.SelectMany(g => g.Tiles).FirstOrDefault(t => t.IsFolderTile && t.ChildIds!.Contains(appId, StringComparer.OrdinalIgnoreCase));
+        Groups.SelectMany(g => g.Tiles).FirstOrDefault(t => t.IsFolderTile && t.Items!.Tiles.Any(c => string.Equals(c.AppId, appId, StringComparison.OrdinalIgnoreCase)));
+
+    public IEnumerable<TileModel> FolderTiles => Groups.SelectMany(g => g.Tiles).Where(t => t.IsFolderTile);
+
+    /// <summary>Closes every open folder (they start closed each time the menu opens).</summary>
+    public void CloseAllFolders() { foreach (var f in FolderTiles) { f.IsOpen = false; f.Items!.IsEditing = false; } }
+
+    private static List<(int Column, int Row, int W, int H)> Occupied(TileGroup group, TileModel? except = null) =>
+        group.Tiles.Where(t => !ReferenceEquals(t, except))
+                   .Select(t => (t.Column, t.Row, TilePacker.CellSize(t.Size).W, TilePacker.CellSize(t.Size).H)).ToList();
 
     /// <summary>Gives a folder tile its stand-in app (name + icon) and keeps the icon in step with its apps' icons.</summary>
     private void EnsureFolderApp(TileModel tile)
     {
         tile.App ??= new AppEntry(tile.AppId, string.IsNullOrWhiteSpace(tile.FolderName) ? "Folder" : tile.FolderName, isFolder: true);
-        foreach (var id in tile.ChildIds!)
+        foreach (var id in tile.ChildIds)
         {
             if (!_byId.TryGetValue(id, out var child) || !_hookedFolderIcons.Add(tile.AppId + "|" + id)) continue;
             var captured = tile;
@@ -402,118 +435,146 @@ public sealed class StartModel : Observable
 
     public void RefreshFolderIcon(TileModel tile)
     {
-        if (tile.App == null || tile.ChildIds == null) return;
+        if (tile.App == null || tile.Items == null) return;
         var icons = new List<System.Windows.Media.ImageSource?>();
-        foreach (var id in tile.ChildIds)
-            if (_byId.TryGetValue(id, out var child)) { icons.Add(child.Icon); if (icons.Count == 9) break; }   // reading Icon starts loading it
+        foreach (var child in tile.Items.Tiles.OrderBy(t => t.Row).ThenBy(t => t.Column))
+            if (_byId.TryGetValue(child.AppId, out var app)) { icons.Add(app.Icon); if (icons.Count == 9) break; }   // reading Icon starts loading it
         tile.App.Icon = FolderIcons.Compose(icons);
     }
 
-    private TileGroup? GroupOf(TileModel tile) => Groups.FirstOrDefault(g => g.Tiles.Contains(tile));
+    /// <summary>
+    /// A tile left or entered a folder: with fewer than two tiles left the folder dissolves (the last tile takes its place),
+    /// otherwise its icon is refreshed.
+    /// </summary>
+    private void AfterFolderChanged(TileModel folder)
+    {
+        var group = GroupOf(folder);
+        if (group == null) return;
+        if (folder.Items!.Tiles.Count >= 2) { RefreshFolderIcon(folder); return; }
+
+        int index = group.Tiles.IndexOf(folder);
+        var (fc, fr) = (folder.Column, folder.Row);
+        folder.IsOpen = false;
+        var last = folder.Items.Tiles.FirstOrDefault();
+        if (last != null) folder.Items.Tiles.Remove(last);
+        group.Tiles.RemoveAt(index);
+        if (last == null) return;
+
+        last.Size = folder.Size;
+        var (w, h) = TilePacker.CellSize(last.Size);
+        var occupied = Occupied(group);
+        var (cx, cy) = TilePacker.Fits(occupied, fc, fr, w, h, TileColumns) ? (fc, fr) : TilePacker.FindPosition(occupied, w, h, TileColumns);
+        last.Column = cx;
+        last.Row = cy;
+        group.Tiles.Insert(Math.Min(index, group.Tiles.Count), last);
+    }
+
+    /// <summary>Takes the tile out of whichever grid holds it (dissolving its folder if that leaves fewer than two tiles).</summary>
+    private void DetachTile(TileModel tile)
+    {
+        var g = GroupOf(tile);
+        if (g == null) return;
+        g.Tiles.Remove(tile);
+        if (g.OwnerFolder is { } folder) AfterFolderChanged(folder);
+    }
 
     /// <summary>
     /// Drops a tile or an app onto a tile: onto an ordinary tile it creates a folder of the two (in the target's place), onto a folder
-    /// tile it joins it. Folders do not nest. Returns the folder and whether it was just created.
+    /// tile it joins it. Folders do not nest. Tiles inside a folder are Small. Returns the folder and whether it was just created.
     /// </summary>
     public (TileModel? Folder, bool Created) DropIntoTile(TileModel target, object payload)
     {
-        TileModel? sourceTile = payload as TileModel;
+        var sourceTile = payload as TileModel;
         string? sourceId = sourceTile?.AppId ?? (payload as AppEntry)?.Id;
-        if (sourceId == null || (sourceTile != null && (sourceTile.IsFolderTile || ReferenceEquals(sourceTile, target)))) return (null, false);
-        if (payload is AppEntry { IsFolder: true }) return (null, false);
+        if (sourceId == null || sourceTile?.IsFolderTile == true || payload is AppEntry { IsFolder: true }) return (null, false);
+        if (sourceTile != null && ReferenceEquals(sourceTile, target)) return (null, false);
+        if (!target.IsFolderTile && string.Equals(sourceId, target.AppId, StringComparison.OrdinalIgnoreCase)) return (null, false);
+
         var group = GroupOf(target);
-        if (group == null) return (null, false);
-        if (!target.IsFolderTile && string.Equals(target.AppId, sourceId, StringComparison.OrdinalIgnoreCase)) return (null, false);
+        if (group == null || group.IsFolderGroup) return (null, false);   // folders do not nest
 
-        // An app that is already a tile elsewhere moves into the folder instead of being pinned twice.
-        var duplicate = Groups.SelectMany(g => g.Tiles).FirstOrDefault(t =>
-            !t.IsFolderTile && !ReferenceEquals(t, sourceTile) && !ReferenceEquals(t, target) && string.Equals(t.AppId, sourceId, StringComparison.OrdinalIgnoreCase));
-        if (duplicate != null) GroupOf(duplicate)?.Tiles.Remove(duplicate);
-
-        var currentFolder = FolderOf(sourceId);
-        if (currentFolder != null && !ReferenceEquals(currentFolder, target)) RemoveFromFolder(currentFolder, sourceId, keepAsTile: false);
+        var child = sourceTile ?? TileOfApp(sourceId);
+        if (child != null && target.IsFolderTile && target.Items!.Tiles.Contains(child)) return (target, false);   // dropped back where it already is
+        if (child != null) DetachTile(child);
+        child ??= new TileModel(sourceId, TileSize.Small) { App = FindApp(sourceId) };
+        child.Size = TileSize.Small;
 
         TileModel folder;
         bool created = false;
         if (target.IsFolderTile)
         {
             folder = target;
-            if (!folder.ChildIds!.Contains(sourceId, StringComparer.OrdinalIgnoreCase)) folder.ChildIds.Add(sourceId);
-            if (sourceTile != null) GroupOf(sourceTile)?.Tiles.Remove(sourceTile);
+            var (x, y) = TilePacker.FindPosition(Occupied(folder.Items!), 1, 1, TileColumns);
+            child.Column = x;
+            child.Row = y;
+            folder.Items!.Tiles.Add(child);
         }
         else
         {
-            if (sourceTile != null) GroupOf(sourceTile)?.Tiles.Remove(sourceTile);
             int index = group.Tiles.IndexOf(target);
             if (index < 0) return (null, false);
             folder = new TileModel("folder:" + Guid.NewGuid().ToString("N"), target.Size)
             {
-                ChildIds = new List<string> { target.AppId, sourceId },
-                FolderName = "Folder",
-                CustomColor = target.CustomColor,
-                Column = target.Column,
-                Row = target.Row
+                CustomColor = target.CustomColor, UseAccent = target.UseAccent, Column = target.Column, Row = target.Row
             };
+            folder.InitFolder();
+            target.Size = TileSize.Small;
+            target.Column = 0; target.Row = 0;
+            child.Column = 1; child.Row = 0;
+            folder.Items!.Tiles.Add(target);
+            folder.Items.Tiles.Add(child);
             group.Tiles[index] = folder;
             created = true;
         }
         ResolveTiles();
-        PruneEmptyGroups();
+        RefreshFolderIcon(folder);
         SaveTilesInternal();
         return (folder, created);
     }
 
-    /// <summary>Takes an app out of a folder tile (it becomes its own tile next to the folder). A folder left with fewer than two apps dissolves.</summary>
+    /// <summary>Takes an app out of a folder; with <paramref name="keepAsTile"/> it comes back as a Small tile beside the folder.</summary>
     public void RemoveFromFolder(TileModel folder, string appId, bool keepAsTile = true)
     {
+        var child = folder.Items?.Tiles.FirstOrDefault(t => string.Equals(t.AppId, appId, StringComparison.OrdinalIgnoreCase));
         var group = GroupOf(folder);
-        if (group == null || folder.ChildIds == null) return;
-        folder.ChildIds.RemoveAll(id => string.Equals(id, appId, StringComparison.OrdinalIgnoreCase));
+        if (child == null || group == null) return;
 
-        int index = group.Tiles.IndexOf(folder);
-        if (keepAsTile && _byId.TryGetValue(appId, out var app))
+        folder.Items!.Tiles.Remove(child);
+        if (keepAsTile)
         {
-            var occupied = group.Tiles.Where(t => !ReferenceEquals(t, folder)).Select(t => (t.Column, t.Row, TilePacker.CellSize(t.Size).W, TilePacker.CellSize(t.Size).H)).ToList();
-            var (cx, cy) = TilePacker.FindPosition(occupied, TilePacker.CellSize(TileSize.Medium).W, TilePacker.CellSize(TileSize.Medium).H, TileColumns);
-            group.Tiles.Insert(index + 1, new TileModel(appId, TileSize.Medium) { App = app, Column = cx, Row = cy });
+            child.Size = TileSize.Small;
+            var (cx, cy) = TilePacker.FindPosition(Occupied(group), 1, 1, TileColumns);
+            child.Column = cx;
+            child.Row = cy;
+            group.Tiles.Insert(group.Tiles.IndexOf(folder) + 1, child);
         }
-
-        if (folder.ChildIds.Count < 2)
-        {
-            index = group.Tiles.IndexOf(folder);
-            var (fc, fr) = (folder.Column, folder.Row);
-            group.Tiles.RemoveAt(index);
-            if (folder.ChildIds.Count == 1 && _byId.TryGetValue(folder.ChildIds[0], out var last))
-            {
-                var occupied = group.Tiles.Select(t => (t.Column, t.Row, TilePacker.CellSize(t.Size).W, TilePacker.CellSize(t.Size).H)).ToList();
-                var (cx, cy) = TilePacker.FindPosition(occupied, TilePacker.CellSize(folder.Size).W, TilePacker.CellSize(folder.Size).H, TileColumns);
-                // prefer original spot if free
-                if (TilePacker.Fits(occupied, fc, fr, TilePacker.CellSize(folder.Size).W, TilePacker.CellSize(folder.Size).H, TileColumns)) { cx = fc; cy = fr; }
-                group.Tiles.Insert(index, new TileModel(last.Id, folder.Size) { App = last, CustomColor = folder.CustomColor, Column = cx, Row = cy });
-            }
-        }
+        AfterFolderChanged(folder);
         ResolveTiles();
         SaveTilesInternal();
     }
 
-    /// <summary>Replaces a folder tile with one tile per app.</summary>
+    /// <summary>Replaces a folder tile with its tiles (sizes kept).</summary>
     public void Ungroup(TileModel folder)
     {
         var group = GroupOf(folder);
-        if (group == null || folder.ChildIds == null) return;
+        if (group == null || folder.Items == null) return;
         int index = group.Tiles.IndexOf(folder);
         var (fc, fr) = (folder.Column, folder.Row);
+        folder.IsOpen = false;
         group.Tiles.RemoveAt(index);
         int i = 0;
-        foreach (var id in folder.ChildIds)
-            if (_byId.TryGetValue(id, out var app))
-            {
-                var occupied = group.Tiles.Select(t => (t.Column, t.Row, TilePacker.CellSize(t.Size).W, TilePacker.CellSize(t.Size).H)).ToList();
-                var (cx, cy) = TilePacker.FindPosition(occupied, TilePacker.CellSize(TileSize.Medium).W, TilePacker.CellSize(TileSize.Medium).H, TileColumns);
-                if (i == 0 && TilePacker.Fits(occupied, fc, fr, 2, 2, TileColumns)) { cx = fc; cy = fr; }
-                group.Tiles.Insert(index + i, new TileModel(id, TileSize.Medium) { App = app, Column = cx, Row = cy });
-                i++;
-            }
+        foreach (var child in folder.Items.Tiles.OrderBy(t => t.Row).ThenBy(t => t.Column).ToList())
+        {
+            folder.Items.Tiles.Remove(child);
+            var (w, h) = TilePacker.CellSize(child.Size);
+            var occupied = Occupied(group);
+            var (cx, cy) = TilePacker.FindPosition(occupied, w, h, TileColumns);
+            if (i == 0 && TilePacker.Fits(occupied, fc, fr, w, h, TileColumns)) { cx = fc; cy = fr; }
+            child.Column = cx;
+            child.Row = cy;
+            group.Tiles.Insert(Math.Min(index + i, group.Tiles.Count), child);
+            i++;
+        }
         ResolveTiles();
         SaveTilesInternal();
     }
@@ -521,6 +582,7 @@ public sealed class StartModel : Observable
     /// <summary>Removes a folder tile and unpins every app in it.</summary>
     public void UnpinFolder(TileModel folder)
     {
+        folder.IsOpen = false;
         GroupOf(folder)?.Tiles.Remove(folder);
         PruneEmptyGroups();
         ResolveTiles();
@@ -600,11 +662,12 @@ public sealed class StartModel : Observable
         if (app.IsFolder)
         {
             // a folder tile's stand-in app: the name is stored with the tile
-            var folder = Groups.SelectMany(g => g.Tiles).FirstOrDefault(t => ReferenceEquals(t.App, app));
+            var folder = FolderTiles.FirstOrDefault(t => ReferenceEquals(t.App, app));
             if (folder == null) return;
             text = (text ?? "").Trim();
             folder.FolderName = text.Length == 0 ? "Folder" : text;
             app.CustomName = text.Length == 0 ? null : text;
+            folder.Items!.Name = folder.FolderName;
             SaveTilesInternal();
             return;
         }
@@ -656,15 +719,12 @@ public sealed class StartModel : Observable
     public void PinAt(AppEntry app, TileGroup group, int index, int column = -1, int row = -1)
     {
         if (app.IsFolder) return;
-        if (FolderOf(app.Id) is { } holder) RemoveFromFolder(holder, app.Id, keepAsTile: false);   // leaving its folder to become a tile
         if (app.IsPinned)
         {
-            var existing = Groups.SelectMany(g => g.Tiles)
-                                 .FirstOrDefault(t => string.Equals(t.AppId, app.Id, StringComparison.OrdinalIgnoreCase));
+            var existing = TileOfApp(app.Id);   // also finds it inside a folder
             if (existing != null)
             {
-                var occ = group.Tiles.Where(t => !ReferenceEquals(t, existing))
-                                     .Select(t => (t.Column, t.Row, TilePacker.CellSize(t.Size).W, TilePacker.CellSize(t.Size).H)).ToList();
+                var occ = Occupied(group, existing);
                 var (cx, cy) = (column >= 0 && row >= 0)
                     ? TilePacker.FindPositionNear(occ, TilePacker.CellSize(existing.Size).W, TilePacker.CellSize(existing.Size).H, TileColumns, column, row)
                     : TilePacker.FindPosition(occ, TilePacker.CellSize(existing.Size).W, TilePacker.CellSize(existing.Size).H, TileColumns);
@@ -673,31 +733,35 @@ public sealed class StartModel : Observable
             }
         }
         index = Math.Clamp(index, 0, group.Tiles.Count);
-        var occupied = group.Tiles.Select(t => (t.Column, t.Row, TilePacker.CellSize(t.Size).W, TilePacker.CellSize(t.Size).H)).ToList();
+        var occupied = Occupied(group);
         var (x, y) = (column >= 0 && row >= 0)
             ? TilePacker.FindPositionNear(occupied, TilePacker.CellSize(TileSize.Small).W, TilePacker.CellSize(TileSize.Small).H, TileColumns, column, row)
             : TilePacker.FindPosition(occupied, TilePacker.CellSize(TileSize.Small).W, TilePacker.CellSize(TileSize.Small).H, TileColumns);
         var tile = new TileModel(app.Id, TileSize.Small) { App = app, Column = x, Row = y };
         group.Tiles.Insert(index, tile);
         app.IsPinned = true;
+        if (group.OwnerFolder is { } owner) RefreshFolderIcon(owner);
         SaveTilesInternal();
     }
 
     public void MoveTile(TileModel tile, TileGroup target, int column, int row)
     {
-        var src = Groups.FirstOrDefault(g => g.Tiles.Contains(tile));
+        var src = GroupOf(tile);
         if (src == null) return;
-        var (w, h) = TilePacker.CellSize(tile.Size);
-        column = Math.Clamp(column, 0, Math.Max(0, TileColumns - w));
-        row = Math.Max(0, row);
+        if (tile.IsFolderTile && target.IsFolderGroup) return;   // folders do not nest
 
         if (!ReferenceEquals(src, target))
         {
+            if (target.IsFolderGroup) tile.Size = TileSize.Small;   // tiles entering a folder start Small
             src.Tiles.Remove(tile);
             target.Tiles.Add(tile);
         }
-        tile.Column = column;
-        tile.Row = row;
+        var (w, h) = TilePacker.CellSize(tile.Size);
+        tile.Column = Math.Clamp(column, 0, Math.Max(0, TileColumns - w));
+        tile.Row = Math.Max(0, row);
+        if (!ReferenceEquals(src, target) && src.OwnerFolder is { } from) AfterFolderChanged(from);
+        if (target.OwnerFolder is { } into && GroupOf(into) != null) RefreshFolderIcon(into);
+        ResolveTiles();
         PruneEmptyGroups();
         SaveTilesInternal();
     }
@@ -713,6 +777,7 @@ public sealed class StartModel : Observable
     {
         name = (name ?? "").Trim();
         if (name.Length == 0) return;
+        if (group.OwnerFolder?.App is { } folderApp) { Rename(folderApp, name); return; }   // a folder's section header is the folder's name
         group.Name = name;
         SaveTilesInternal();
     }
@@ -741,11 +806,13 @@ public sealed class StartModel : Observable
 
     public void Unpin(string id)
     {
-        foreach (var g in Groups)
+        foreach (var g in AllGroups().ToList())
             for (int i = g.Tiles.Count - 1; i >= 0; i--)
-                if (string.Equals(g.Tiles[i].AppId, id, StringComparison.OrdinalIgnoreCase)) g.Tiles.RemoveAt(i);
-        var inFolder = FolderOf(id);
-        if (inFolder != null) RemoveFromFolder(inFolder, id, keepAsTile: false);
+            {
+                if (i >= g.Tiles.Count || g.Tiles[i].IsFolderTile || !string.Equals(g.Tiles[i].AppId, id, StringComparison.OrdinalIgnoreCase)) continue;
+                g.Tiles.RemoveAt(i);
+                if (g.OwnerFolder is { } folder) AfterFolderChanged(folder);
+            }
         if (_byId.TryGetValue(id, out var a)) a.IsPinned = false;
         PruneEmptyGroups();
         SaveTilesInternal();
@@ -776,13 +843,19 @@ public sealed class StartModel : Observable
         Groups.Select(g => new GroupData(g.Name, g.Tiles.Select(TileToData).ToList())).ToList();
 
     private static TileData TileToData(TileModel t) =>
-        new(t.AppId, t.Size, t.CustomColor, t.IsFolderTile ? t.FolderName : null, t.IsFolderTile ? new List<string>(t.ChildIds!) : null, t.Column, t.Row, t.UseAccent);
+        new(t.AppId, t.Size, t.CustomColor, t.IsFolderTile ? t.FolderName : null, null, t.Column, t.Row, t.UseAccent,
+            t.IsFolderTile ? t.Items!.Tiles.Select(TileToData).ToList() : null);
 
     private static TileModel TileFromData(TileData t)
     {
-        var tile = t.Items == null
-            ? new TileModel(t.Id, t.Size) { CustomColor = t.Color }
-            : new TileModel(t.Id, t.Size) { CustomColor = t.Color, ChildIds = new List<string>(t.Items), FolderName = string.IsNullOrWhiteSpace(t.Name) ? "Folder" : t.Name! };
+        var tile = new TileModel(t.Id, t.Size) { CustomColor = t.Color };
+        if (t.Children != null || t.Items != null)
+        {
+            tile.FolderName = string.IsNullOrWhiteSpace(t.Name) ? "Folder" : t.Name!;
+            tile.InitFolder();
+            if (t.Children != null) foreach (var c in t.Children) tile.Items!.Tiles.Add(TileFromData(c));
+            else foreach (var id in t.Items!) tile.Items!.Tiles.Add(new TileModel(id, TileSize.Small));   // older files: positions are packed after loading
+        }
         tile.Column = t.X ?? -1;
         tile.Row = t.Y ?? -1;
         tile.UseAccent = t.Accent;
@@ -822,6 +895,7 @@ public sealed class StartModel : Observable
             Groups.Add(grp);
         }
         if (Groups.Count == 0) Groups.Add(new TileGroup("Pinned"));
+        foreach (var g in AllGroups().ToList()) PackMissingPositions(g);
 
         ResolveTiles();
         SaveTilesInternal();

@@ -297,6 +297,130 @@
       <EventSetter Event="PreviewMouseLeftButtonDown" Handler="Result_DragDown"/>
       <EventSetter Event="PreviewMouseMove" Handler="Result_DragMove"/>
     </Style>
+
+    <!-- A tile (shared by the groups' tile grids and the grids inside open folders) -->
+    <DataTemplate DataType="{x:Type local:TileModel}">
+                      <Button Style="{StaticResource TileButton}" Margin="2"
+                              Width="{Binding Width}" Height="{Binding Height}"
+                              AutomationProperties.Name="{Binding App.DisplayName}"
+                              ToolTip="{Binding App.DisplayName}" ToolTipService.IsEnabled="{Binding LabelHidden}"
+                              Visibility="{Binding IsResolved, Converter={StaticResource BoolToVis}}"
+                              Click="Tile_Click" MouseRightButtonUp="Tile_RightClick"
+                              PreviewMouseLeftButtonDown="Drag_Down" PreviewMouseMove="Tile_Move">
+                        <Grid>
+                          <Image x:Name="FolderIcon" Source="{Binding App.Icon}" Width="{Binding IconSize}" Height="{Binding IconSize}"
+                                 HorizontalAlignment="Center" VerticalAlignment="Center"
+                                 RenderOptions.BitmapScalingMode="HighQuality"/>
+                          <!-- An open folder tile shows a chevron instead of its icon: click it again to close the folder. It turns up as it appears. -->
+                          <Grid x:Name="ChevronHost" Opacity="0" IsHitTestVisible="False" RenderTransformOrigin="0.5,0.5"
+                                Width="{Binding IconSize}" Height="{Binding IconSize}" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <Grid.RenderTransform><RotateTransform x:Name="ChevronRotate" Angle="180"/></Grid.RenderTransform>
+                            <Ellipse Fill="{Binding Foreground, ElementName=NameLabel}" Opacity="0.18"/>
+                            <Viewbox Margin="6" Stretch="Uniform">
+                              <TextBlock Text="&#xE70E;" FontFamily="{StaticResource IconFont}" FontSize="40" Foreground="{Binding Foreground, ElementName=NameLabel}"/>
+                            </Viewbox>
+                          </Grid>
+                          <TextBlock x:Name="NameLabel" Text="{Binding App.DisplayName}" FontSize="12"
+                                     VerticalAlignment="Bottom" HorizontalAlignment="Left"
+                                     Margin="8,0,8,6" TextTrimming="CharacterEllipsis">
+                            <TextBlock.Style>
+                              <Style TargetType="TextBlock">
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                                <Setter Property="Foreground" Value="{DynamicResource Brush.TileLabel}"/>
+                                <Style.Triggers>
+                                  <!-- icon-coloured tile: black or white, whichever contrasts more with that colour (same conditions as the TileButton background) -->
+                                  <MultiDataTrigger>
+                                    <MultiDataTrigger.Conditions>
+                                      <Condition Binding="{Binding DataContext.UseIconColors, RelativeSource={RelativeSource AncestorType=Window}}" Value="True"/>
+                                      <Condition Binding="{Binding App.HasIconColor}" Value="True"/>
+                                      <Condition Binding="{Binding UseAccent}" Value="False"/>
+                                    </MultiDataTrigger.Conditions>
+                                    <Setter Property="Foreground" Value="{Binding App.TileLabelBrush}"/>
+                                  </MultiDataTrigger>
+                                  <DataTrigger Binding="{Binding HasCustomColor}" Value="True">
+                                    <Setter Property="Foreground" Value="{Binding LabelBrush}"/>
+                                  </DataTrigger>
+                                  <MultiDataTrigger>
+                                    <MultiDataTrigger.Conditions>
+                                      <Condition Binding="{Binding ShowLabel}" Value="True"/>
+                                      <Condition Binding="{Binding App.IsEditing}" Value="False"/>
+                                    </MultiDataTrigger.Conditions>
+                                    <Setter Property="Visibility" Value="Visible"/>
+                                  </MultiDataTrigger>
+                                </Style.Triggers>
+                              </Style>
+                            </TextBlock.Style>
+                          </TextBlock>
+                          <TextBox Tag="{Binding App}" Height="28" MinHeight="0" Padding="6,0,6,0" VerticalAlignment="Bottom" VerticalContentAlignment="Center" Margin="4,0,4,4" Text="{Binding App.EditText, UpdateSourceTrigger=PropertyChanged}"
+                                   Visibility="{Binding App.IsEditing, Converter={StaticResource BoolToVis}}"
+                                   IsVisibleChanged="RenameBox_IsVisibleChanged"
+                                   PreviewKeyDown="RenameBox_KeyDown"
+                                   LostKeyboardFocus="RenameBox_LostFocus" FontSize="{DynamicResource FontSize.App}"/>                         </Grid>                       </Button>
+                      <DataTemplate.Triggers>
+                        <DataTrigger Binding="{Binding IsOpen}" Value="True">
+                          <DataTrigger.EnterActions>
+                            <BeginStoryboard>
+                              <Storyboard>
+                                <DoubleAnimation Storyboard.TargetName="FolderIcon" Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:0.12"/>
+                                <DoubleAnimation Storyboard.TargetName="ChevronHost" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.18"/>
+                                <DoubleAnimation Storyboard.TargetName="ChevronRotate" Storyboard.TargetProperty="Angle" To="0" Duration="0:0:0.26">
+                                  <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut"/></DoubleAnimation.EasingFunction>
+                                </DoubleAnimation>
+                              </Storyboard>
+                            </BeginStoryboard>
+                          </DataTrigger.EnterActions>
+                          <DataTrigger.ExitActions>
+                            <BeginStoryboard>
+                              <Storyboard>
+                                <DoubleAnimation Storyboard.TargetName="FolderIcon" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.18"/>
+                                <DoubleAnimation Storyboard.TargetName="ChevronHost" Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:0.12"/>
+                                <DoubleAnimation Storyboard.TargetName="ChevronRotate" Storyboard.TargetProperty="Angle" To="180" Duration="0:0:0.2">
+                                  <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseIn"/></DoubleAnimation.EasingFunction>
+                                </DoubleAnimation>
+                              </Storyboard>
+                            </BeginStoryboard>
+                          </DataTrigger.ExitActions>
+                        </DataTrigger>
+                      </DataTemplate.Triggers>
+                    </DataTemplate>
+
+    <!-- An open folder: a section under the folder tile's row that looks like any other group (name header + tile grid), shown by the tile
+         panel of the group the folder is in (TileGroup.Display). Its DataContext is the folder's own TileGroup. -->
+    <DataTemplate DataType="{x:Type local:TileGroup}">
+      <StackPanel Tag="FolderSectionHost" HorizontalAlignment="Left" Margin="0,8,0,0" Background="Transparent">
+        <Border Margin="0,6,6,2" Padding="0,0,10,0" MinHeight="32" CornerRadius="6" Background="Transparent"
+                MouseLeftButtonDown="FolderHeader_MouseDown" MouseRightButtonUp="FolderHeader_RightClick">
+          <Grid>
+            <TextBlock Text="{Binding Name}" FontFamily="{DynamicResource Font.Ui}" FontSize="{DynamicResource FontSize.Ui}" FontWeight="SemiBold"
+                       VerticalAlignment="Center" HorizontalAlignment="Stretch" Background="Transparent"
+                       ToolTip="Double-click to rename" MouseLeftButtonDown="FolderHeader_MouseDown">
+              <TextBlock.Style>
+                <Style TargetType="TextBlock">
+                  <Setter Property="Foreground" Value="{DynamicResource Brush.TextSecondary}"/>
+                  <Style.Triggers>
+                    <DataTrigger Binding="{Binding IsEditing}" Value="True">
+                      <Setter Property="Visibility" Value="Collapsed"/>
+                    </DataTrigger>
+                  </Style.Triggers>
+                </Style>
+              </TextBlock.Style>
+            </TextBlock>
+            <TextBox FontFamily="{DynamicResource Font.Ui}" FontSize="{DynamicResource FontSize.Ui}" FontWeight="SemiBold" VerticalContentAlignment="Center"
+                     MinWidth="200" HorizontalAlignment="Stretch" VerticalAlignment="Center" Margin="-7,0,4,0"
+                     Text="{Binding EditText, UpdateSourceTrigger=PropertyChanged}"
+                     Visibility="{Binding IsEditing, Converter={StaticResource BoolToVis}}"
+                     IsVisibleChanged="RenameBox_IsVisibleChanged" PreviewKeyDown="GroupBox_KeyDown" LostKeyboardFocus="GroupBox_LostFocus"/>
+          </Grid>
+        </Border>
+        <ItemsControl ItemsSource="{Binding Tiles}" MinHeight="52">
+          <ItemsControl.ItemsPanel>
+            <ItemsPanelTemplate>
+              <local:TilePanel IsFolderGrid="True" Columns="{Binding DataContext.TileColumns, RelativeSource={RelativeSource AncestorType=Window}}"/>
+            </ItemsPanelTemplate>
+          </ItemsControl.ItemsPanel>
+        </ItemsControl>
+      </StackPanel>
+    </DataTemplate>
   </Window.Resources>
 
   <Grid x:Name="RootGrid">
@@ -305,8 +429,8 @@
     </Grid.RenderTransform>
     <Grid.ColumnDefinitions>
       <ColumnDefinition Width="48"/>
-      <ColumnDefinition x:Name="ListColumn" Width="300"/>
-      <ColumnDefinition x:Name="TilesColumn" Width="*"/>
+      <ColumnDefinition x:Name="ListColumn" Width="*"/>
+      <ColumnDefinition x:Name="TilesColumn" Width="0"/>
     </Grid.ColumnDefinitions>
     <Grid.RowDefinitions>
       <RowDefinition Height="Auto"/>
@@ -441,7 +565,7 @@
     </ListBox>
 
     <!-- Tiles -->
-    <ScrollViewer x:Name="TilesScroll" Grid.Column="2" Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="0" Margin="0,4,0,0"
+    <ScrollViewer x:Name="TilesScroll" Grid.Column="1" Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="0" Margin="0,4,0,0"
                   KeyboardNavigation.DirectionalNavigation="Contained">
       <!-- the old ScrollViewer padding (12,6,4,12) lives here as a margin: padding is outside the scrolled area and clips anything that
            hangs over the content's edge, such as the group-rename box that is pulled left to line its text up with the group name -->
@@ -502,54 +626,12 @@
                                 LostKeyboardFocus="GroupBox_LostFocus"/>
                      </Grid>
                    </Border>
-                <ItemsControl ItemsSource="{Binding Tiles}" MinHeight="52">
+                <ItemsControl ItemsSource="{Binding Display}" MinHeight="52">
                   <ItemsControl.ItemsPanel>
                     <ItemsPanelTemplate>
                       <local:TilePanel Columns="{Binding DataContext.TileColumns, RelativeSource={RelativeSource AncestorType=Window}}"/>
                     </ItemsPanelTemplate>
                   </ItemsControl.ItemsPanel>
-                  <ItemsControl.ItemTemplate>
-                    <DataTemplate>
-                      <Button Style="{StaticResource TileButton}" Margin="2"
-                              Width="{Binding Width}" Height="{Binding Height}"
-                              AutomationProperties.Name="{Binding App.DisplayName}"
-                              ToolTip="{Binding App.DisplayName}" ToolTipService.IsEnabled="{Binding LabelHidden}"
-                              Visibility="{Binding IsResolved, Converter={StaticResource BoolToVis}}"
-                              Click="Tile_Click" MouseRightButtonUp="Tile_RightClick"
-                              PreviewMouseLeftButtonDown="Drag_Down" PreviewMouseMove="Tile_Move">
-                        <Grid>
-                          <Image Source="{Binding App.Icon}" Width="{Binding IconSize}" Height="{Binding IconSize}"
-                                 HorizontalAlignment="Center" VerticalAlignment="Center"
-                                 RenderOptions.BitmapScalingMode="HighQuality"/>
-                          <TextBlock Text="{Binding App.DisplayName}" FontSize="12"
-                                     VerticalAlignment="Bottom" HorizontalAlignment="Left"
-                                     Margin="8,0,8,6" TextTrimming="CharacterEllipsis">
-                            <TextBlock.Style>
-                              <Style TargetType="TextBlock">
-                                <Setter Property="Visibility" Value="Collapsed"/>
-                                <Setter Property="Foreground" Value="{DynamicResource Brush.TileLabel}"/>
-                                <Style.Triggers>
-                                  <DataTrigger Binding="{Binding HasCustomColor}" Value="True">
-                                    <Setter Property="Foreground" Value="{Binding LabelBrush}"/>
-                                  </DataTrigger>
-                                  <MultiDataTrigger>
-                                    <MultiDataTrigger.Conditions>
-                                      <Condition Binding="{Binding ShowLabel}" Value="True"/>
-                                      <Condition Binding="{Binding App.IsEditing}" Value="False"/>
-                                    </MultiDataTrigger.Conditions>
-                                    <Setter Property="Visibility" Value="Visible"/>
-                                  </MultiDataTrigger>
-                                </Style.Triggers>
-                              </Style>
-                            </TextBlock.Style>
-                          </TextBlock>
-                          <TextBox Tag="{Binding App}" Height="28" MinHeight="0" Padding="6,0,6,0" VerticalAlignment="Bottom" VerticalContentAlignment="Center" Margin="4,0,4,4" Text="{Binding App.EditText, UpdateSourceTrigger=PropertyChanged}"
-                                   Visibility="{Binding App.IsEditing, Converter={StaticResource BoolToVis}}"
-                                   IsVisibleChanged="RenameBox_IsVisibleChanged"
-                                   PreviewKeyDown="RenameBox_KeyDown"
-                                   LostKeyboardFocus="RenameBox_LostFocus" FontSize="{DynamicResource FontSize.App}"/>                         </Grid>                       </Button>
-                    </DataTemplate>
-                  </ItemsControl.ItemTemplate>
                 </ItemsControl>
               </StackPanel>
             </DataTemplate>
@@ -591,7 +673,7 @@
       </Grid.RowDefinitions>
       <Grid.ColumnDefinitions>
         <ColumnDefinition Width="*"/>
-        <ColumnDefinition x:Name="DetailColumn" Width="270"/>
+        <ColumnDefinition x:Name="DetailColumn" Width="0"/>
       </Grid.ColumnDefinitions>
 
       <StackPanel Grid.ColumnSpan="2" Margin="12,8,12,4">
@@ -609,10 +691,11 @@
 
       <ListBox x:Name="ResultsList" Grid.Row="1" ItemsSource="{Binding ResultsView}"
                SelectedItem="{Binding Selected, Mode=TwoWay}"
-               Background="Transparent" BorderThickness="0" Margin="6,0,0,0"
+               Background="Transparent" BorderThickness="0" Margin="6,0,6,0"
                ItemContainerStyle="{StaticResource ResultItemStyle}"
                AutomationProperties.Name="Search results"
                ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+               ScrollViewer.VerticalScrollBarVisibility="Visible"
                ScrollViewer.CanContentScroll="False">
         <ListBox.GroupStyle>
           <GroupStyle>
@@ -752,7 +835,7 @@
     </Button>
 
     <!-- Search -->
-    <Grid Grid.Row="3" Grid.Column="1" Grid.ColumnSpan="2" Margin="12,8,16,12">
+    <Grid x:Name="SearchHost" Grid.Row="3" Grid.Column="1" Grid.ColumnSpan="2" Margin="12,8,16,12">
       <TextBox x:Name="SearchBox" Style="{StaticResource SearchTextBox}" Height="40" FocusVisualStyle="{x:Null}"
                Tag="Search for apps, settings and documents"
                AutomationProperties.Name="Search apps, settings and files"
@@ -777,13 +860,6 @@
              <TextBlock x:Name="RailStartLabel" Text="Start" Margin="4,0,0,0" VerticalAlignment="Center" FontWeight="SemiBold"/>
            </StackPanel>
          </Button>
-        <Button x:Name="ViewToggleButton" Style="{StaticResource RailButton}" Tag="viewtoggle" Visibility="Collapsed"
-                ToolTip="Switch between apps and tiles" Click="Rail_Click" AutomationProperties.Name="Switch between apps and tiles">
-          <StackPanel Orientation="Horizontal">
-            <TextBlock x:Name="ViewToggleGlyph" Text="&#xE8A9;" FontFamily="{StaticResource IconFont}" FontSize="16" Width="40" TextAlignment="Center" VerticalAlignment="Center"/>
-            <TextBlock x:Name="ViewToggleLabel" Text="Tiles" Margin="4,0,0,0" VerticalAlignment="Center"/>
-          </StackPanel>
-        </Button>
       </StackPanel>
       <StackPanel VerticalAlignment="Bottom" Margin="0,0,0,2">
         <Button x:Name="UserButton" Style="{StaticResource RailButton}" Tag="user" ToolTip="Account" Click="Rail_Click"
@@ -858,40 +934,7 @@
         </Button>
       </StackPanel>
     </Grid>
-  <!-- Folder tile: its apps in a panel over the Start menu (see MainWindow.FolderOverlay.cs) -->
-  <Grid x:Name="FolderOverlay" Grid.ColumnSpan="3" Grid.RowSpan="10" Visibility="Collapsed" Background="#01000000"
-        MouseLeftButtonDown="FolderOverlay_MouseDown" MouseRightButtonDown="FolderOverlay_MouseDown">
-    <Border x:Name="FolderPanel" HorizontalAlignment="Left" VerticalAlignment="Top" CornerRadius="12" BorderThickness="1"
-            Padding="16,14,16,16" Background="{DynamicResource Brush.Flyout}" BorderBrush="{DynamicResource Brush.Stroke}"
-            MouseLeftButtonDown="FolderPanel_MouseDown" MouseRightButtonDown="FolderPanel_MouseDown">
-      <Border.Effect>
-        <DropShadowEffect BlurRadius="24" ShadowDepth="6" Direction="270" Opacity="0.35" Color="Black"/>
-      </Border.Effect>
-      <StackPanel>
-        <TextBlock x:Name="FolderTitle" FontSize="15" FontWeight="SemiBold" Margin="2,0,0,10" Foreground="{DynamicResource Brush.Text}"/>
-        <ItemsControl x:Name="FolderItems" Focusable="False">
-          <ItemsControl.ItemsPanel>
-            <ItemsPanelTemplate>
-              <WrapPanel Width="288"/>
-            </ItemsPanelTemplate>
-          </ItemsControl.ItemsPanel>
-          <ItemsControl.ItemTemplate>
-            <DataTemplate>
-              <Button Width="96" Height="98" Padding="4" Background="Transparent" BorderThickness="0"
-                      Click="FolderApp_Click" MouseRightButtonUp="FolderApp_RightClick" ToolTip="{Binding DisplayName}">
-                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
-                  <Image Source="{Binding Icon}" Width="40" Height="40" HorizontalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
-                  <TextBlock Text="{Binding DisplayName}" FontSize="12" Margin="0,8,0,0" TextAlignment="Center" TextWrapping="Wrap"
-                             TextTrimming="CharacterEllipsis" MaxHeight="34" Foreground="{DynamicResource Brush.Text}"/>
-                </StackPanel>
-              </Button>
-            </DataTemplate>
-          </ItemsControl.ItemTemplate>
-        </ItemsControl>
-      </StackPanel>
-    </Border>
-  </Grid>
   <!-- Drag layer: the lifted item, hint pill and insertion line live here, above everything else (see MainWindow.Drag.cs) -->
-  <Canvas x:Name="DragLayer" Grid.ColumnSpan="3" Grid.RowSpan="10" IsHitTestVisible="False" Visibility="Collapsed"/>
+  <Canvas x:Name="DragLayer" Grid.ColumnSpan="3" Grid.RowSpan="10" Panel.ZIndex="30" IsHitTestVisible="False" Visibility="Collapsed"/>
   </Grid>
 </Window>

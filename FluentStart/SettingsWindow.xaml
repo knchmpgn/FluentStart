@@ -1,4 +1,4 @@
-<Window x:Class="FluentStart.SettingsWindow"
+﻿<Window x:Class="FluentStart.SettingsWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:FluentStart"
@@ -170,9 +170,7 @@
                 <Grid Style="{StaticResource Row}"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="200"/></Grid.ColumnDefinitions><TextBlock Text="Theme" Style="{StaticResource SettingsLabel}"/><ComboBox x:Name="ThemeBox" Grid.Column="1" SelectionChanged="Changed"/></Grid>
                 <Grid Style="{StaticResource Row}"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="200"/></Grid.ColumnDefinitions><TextBlock Text="Backdrop" Style="{StaticResource SettingsLabel}"/><ComboBox x:Name="BackdropBox" Grid.Column="1" SelectionChanged="Changed"/></Grid>
                 <Grid Style="{StaticResource Row}"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="200"/></Grid.ColumnDefinitions><TextBlock Text="Alignment" Style="{StaticResource SettingsLabel}"/><ComboBox x:Name="AlignBox" Grid.Column="1" SelectionChanged="Changed"/></Grid>
-                <Grid Style="{StaticResource Row}"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="200"/></Grid.ColumnDefinitions><TextBlock Text="Mode" Style="{StaticResource SettingsLabel}"/><ComboBox x:Name="ViewModeBox" Grid.Column="1" SelectionChanged="Changed"/></Grid>
-                <CheckBox x:Name="TileColorCheck" Style="{StaticResource SettingsCheckBox}" Margin="0,18,0,8" Content="Color Tiles based on App" Click="Changed"/>
-                <CheckBox x:Name="TileNamesCheck" Style="{StaticResource SettingsCheckBox}" Content="Show Names on Tiles" Click="Changed"/>
+                <CheckBox x:Name="TileNamesCheck" Style="{StaticResource SettingsCheckBox}" Margin="0,18,0,8" Content="Show Names on Tiles" Click="Changed"/>
               </StackPanel>
             </Border>
             <Border Style="{StaticResource SettingsCard}">

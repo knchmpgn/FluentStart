@@ -110,17 +110,13 @@ public partial class MainWindow
         _resultsScroll?.Cancel();
 
         TileModel? draggedTile = payload as TileModel;
-        if (payload is AppEntry app)
-            foreach (var group in _model.Groups)
-            {
-                foreach (var tile in group.Tiles)
-                    if (!tile.IsFolderTile && string.Equals(tile.AppId, app.Id, StringComparison.OrdinalIgnoreCase))
-                    {
-                        draggedTile = tile;
-                        break;
-                    }
-                if (draggedTile != null) break;
-            }
+        if (payload is AppEntry app) draggedTile = _model.FindTile(app.Id);   // already a tile (maybe inside a folder): it moves instead of being added again
+        if (draggedTile is { IsFolderTile: true, IsOpen: true })
+        {
+            // a folder being dragged closes first, so its section does not get in the way
+            CloseFolder(draggedTile, animate: false);
+            TilesScroll.UpdateLayout();
+        }
         var s = new DragSession
         {
             Payload = payload, Source = source, ScrollAtStart = TilesScroll.VerticalOffset,
@@ -140,7 +136,7 @@ public partial class MainWindow
         {
             p.AnimateLayout = true;
             p.DraggedTile = draggedTile;
-            if (FindAncestorWhere(p, d => d is StackPanel { Tag: "TileGroupHost" }) is StackPanel host && host.DataContext is TileGroup g)
+            if (!p.IsFolderGrid && FindAncestorWhere(p, d => d is StackPanel { Tag: "TileGroupHost" }) is StackPanel host && host.DataContext is TileGroup g)
                 s.Hosts.Add(new GroupHost { Host = host, Group = g, Shift = Motion.EnsureTranslate(host), InitialHeight = host.ActualHeight });
         }
         if (payload is TileGroup moving) s.SourceHostInfo = s.Hosts.Find(h => ReferenceEquals(h.Group, moving));
@@ -236,6 +232,7 @@ public partial class MainWindow
         {
             foreach (UIElement child in panel.Children)
             {
+                if (child is ContentPresenter { Content: TileGroup }) continue;   // an open folder's section does not dim
                 var model = (child as ContentPresenter)?.Content as TileModel;
                 if (model != null && ReferenceEquals(model, s.DraggedTile)) continue;
 
@@ -406,6 +403,14 @@ public partial class MainWindow
                     if (panel != null)
                     {
                         target = s.Hosts[inside].Group;
+                        // Over an open folder's section the drop goes into that folder's own tile grid (folders do not nest).
+                        bool folderPayload = s.Payload is TileModel { IsFolderTile: true } or AppEntry { IsFolder: true };
+                        if (!folderPayload && panel.SectionAt(Mouse.GetPosition(panel)) is { } folderGrid
+                            && s.Panels.Find(q => q.IsFolderGrid && ReferenceEquals(q.DataContext, folderGrid)) is { } innerPanel)
+                        {
+                            panel = innerPanel;
+                            target = folderGrid;
+                        }
                         if (s.Hover != null && !ReferenceEquals(s.Hover, panel))
                         {
                             s.Hover.SetDropTarget(null, s.DropSize);
@@ -413,7 +418,7 @@ public partial class MainWindow
                             TilesScroll.UpdateLayout();
                         }
                         // Pause over a tile's center to choose a folder instead of an ordinary placement.
-                        bool canJoin = s.Payload is not TileModel { IsFolderTile: true } && s.Payload is not AppEntry { IsFolder: true };
+                        bool canJoin = !folderPayload && !panel.IsFolderGrid;
                         Point inPanel = Mouse.GetPosition(panel);
                         TileModel? candidate = null;
                         if (canJoin)
@@ -466,7 +471,7 @@ public partial class MainWindow
             var (w, _) = TilePacker.CellSize(s.DropSize);
             Point topLeft = RootGrid.TranslatePoint(new Point(pointer.X - s.Grab.X, pointer.Y - s.Grab.Y), panel);
             s.CellX = Math.Clamp((int)Math.Round((topLeft.X - 2) / TilePanel.Cell), 0, Math.Max(0, panel.Columns - w));
-            s.CellY = Math.Max(0, (int)Math.Round((topLeft.Y - 2) / TilePanel.Cell));
+            s.CellY = Math.Max(0, panel.RowAtY(topLeft.Y - 2));
         }
 
         // Preview the exact layout without modifying the saved tile positions.
@@ -696,8 +701,9 @@ public partial class MainWindow
             case DropKind.IntoTile:
                 if (s.TargetTile != null)
                 {
-                    var (folder, created) = _model.DropIntoTile(s.TargetTile, s.Payload);
-                    if (created && folder?.App != null) BeginRename(folder.App);   // name the new folder right away
+                    // A new folder keeps the generic "Folder" name; renaming happens in its section header (double-click the name).
+                    var (folder, _) = _model.DropIntoTile(s.TargetTile, s.Payload);
+                    PopTile(folder);
                 }
                 break;
 

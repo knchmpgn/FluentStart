@@ -34,7 +34,6 @@ public partial class SettingsWindow : Window
         ThemeBox.ItemsSource = System.Enum.GetValues<ThemeChoice>();
         BackdropBox.ItemsSource = System.Enum.GetValues<BackdropChoice>();
         AlignBox.ItemsSource = System.Enum.GetValues<AlignChoice>();
-        ViewModeBox.ItemsSource = new[] { new ViewModeOption(StartViewMode.ListOnly, "List"), new ViewModeOption(StartViewMode.TilesOnly, "Tiles"), new ViewModeOption(StartViewMode.Both, "Both"), new ViewModeOption(StartViewMode.Scroll, "Scroll") };
         QuickBox.ItemsSource = new[] { 0, 1, 2, 3, 4, 5, 6 };
         // Font sizes: a plain list that always contains the current value, so the box shows it.
         List<double> SizesWith(double current)
@@ -46,12 +45,10 @@ public partial class SettingsWindow : Window
         AppFontSizeBox.ItemsSource = SizesWith(_s.AppFontSize);
         UiFontSizeBox.ItemsSource = SizesWith(_s.UiFontSize);
 
-        ViewModeBox.SelectedItem = ((IEnumerable<ViewModeOption>)ViewModeBox.ItemsSource).First(o => o.Mode == _s.ViewMode);
         ThemeBox.SelectedItem = _s.Theme;
         BackdropBox.SelectedItem = _s.Backdrop;
         AlignBox.SelectedItem = _s.Align;
         QuickBox.SelectedItem = Math.Clamp(_s.QuickItems, 0, 6);
-        TileColorCheck.IsChecked = _s.TileColorsFromIcons;
         TileNamesCheck.IsChecked = _s.ShowTileNames;
         MostUsedCheck.IsChecked = _s.ShowMostUsed;
         RecentCheck.IsChecked = _s.ShowRecentlyAdded;
@@ -134,12 +131,10 @@ public partial class SettingsWindow : Window
         if (_loading) return;
         var activeScroll = SettingsTabs.SelectedContent as ScrollViewer ?? SettingsScroll;
         double scrollOffset = activeScroll.VerticalOffset;
-        if (ViewModeBox.SelectedItem is ViewModeOption vm) _s.ViewMode = vm.Mode;
         if (ThemeBox.SelectedItem is ThemeChoice t) _s.Theme = t;
         if (BackdropBox.SelectedItem is BackdropChoice b) _s.Backdrop = b;
         if (AlignBox.SelectedItem is AlignChoice a) _s.Align = a;
         if (QuickBox.SelectedItem is int q) _s.QuickItems = q;
-        _s.TileColorsFromIcons = TileColorCheck.IsChecked == true;
         _s.ShowTileNames = TileNamesCheck.IsChecked == true;
         _s.ShowMostUsed = MostUsedCheck.IsChecked == true;
         _s.ShowRecentlyAdded = RecentCheck.IsChecked == true;
@@ -160,7 +155,6 @@ public partial class SettingsWindow : Window
 
     // ---------- Navigation: which buttons the Start menu's left rail shows ----------
 
-    private sealed record ViewModeOption(StartViewMode Mode, string Label) { public override string ToString() => Label; }
 
     private List<RailChoice> _railChoices = new();
 

@@ -1,107 +1,121 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Threading;
 
 namespace FluentStart;
 
 /// <summary>
-/// The panel that opens over the Start menu when a folder tile is clicked: the folder's name and its apps in a grid.
-/// It lives inside the Start window (not a separate window), so it never disturbs focus or the click-outside-to-close logic.
-/// Click an app to launch it; right-click it for its menu plus "Remove from folder"; click outside the panel or press Esc to close.
+/// Folder tiles work like the Windows 10 Start menu's: clicking one opens a section directly under the folder's row, which pushes the
+/// tiles below it down. The section looks like any other group (a name header and a tile grid); its tiles are ordinary tiles that can be
+/// rearranged, resized, recoloured and dragged in and out. Several folders can be open at once; click the folder tile again (or the chevron
+/// in the section header) to close it. Double-click the name in the header (or use Rename in the folder's menu) to rename the folder.
+/// The layout itself is done by <see cref="TilePanel"/> (see its section handling); this file opens, closes and animates the sections.
 /// </summary>
 public partial class MainWindow
 {
-    private TileModel? _openFolder;
-
-    private void OpenFolderOverlay(TileModel folder, FrameworkElement anchor)
+    private void ToggleFolder(TileModel folder)
     {
-        var apps = (folder.ChildIds ?? new List<string>()).Select(id => _model.FindApp(id)).OfType<AppEntry>().ToList();
-        if (apps.Count == 0) return;
-
-        _openFolder = folder;
-        FolderTitle.Text = folder.App?.DisplayName ?? "Folder";
-        FolderItems.ItemsSource = apps;
-
-        Motion.Set(FolderOverlay, OpacityProperty, 1);
-        FolderOverlay.Visibility = Visibility.Visible;
-
-        // Under the tile if it fits, otherwise above it; always inside the window.
-        FolderPanel.Measure(new Size(RootGrid.ActualWidth - 16, RootGrid.ActualHeight - 16));
-        Size size = FolderPanel.DesiredSize;
-        Point bottom = anchor.TranslatePoint(new Point(anchor.ActualWidth / 2, anchor.ActualHeight), RootGrid);
-        Point top = anchor.TranslatePoint(new Point(anchor.ActualWidth / 2, 0), RootGrid);
-        double left = System.Math.Clamp(bottom.X - size.Width / 2, 8, System.Math.Max(8, RootGrid.ActualWidth - size.Width - 8));
-        double y = bottom.Y + 8;
-        if (y + size.Height > RootGrid.ActualHeight - 8) y = System.Math.Max(8, top.Y - size.Height - 8);
-        FolderPanel.Margin = new Thickness(left, y, 0, 0);
-
-        Motion.EnterY(FolderPanel, Motion.SlideItem);
+        if (!folder.IsFolderTile) return;
+        if (folder.IsOpen && !IsClosing(folder)) CloseFolder(folder, animate: true);
+        else OpenFolder(folder, animate: true);
     }
 
-    private void CloseFolderOverlay(bool instant = false)
+    private readonly HashSet<TileModel> _closingFolders = new();
+    private bool IsClosing(TileModel folder) => _closingFolders.Contains(folder);
+
+    /// <summary>The section's element in the tile pane (null when the folder is closed or not on screen).</summary>
+    private FrameworkElement? FindSection(TileModel folder)
     {
-        _openFolder = null;
-        if (FolderOverlay.Visibility != Visibility.Visible) return;
-        if (instant || !Motion.Enabled)
+        var panels = new List<TilePanel>();
+        CollectChildren(TilesScroll, panels);
+        foreach (var panel in panels)
+            foreach (UIElement child in panel.Children)
+                if (child is ContentPresenter { Content: TileGroup g } cp && ReferenceEquals(g, folder.Items)) return cp;
+        return null;
+    }
+
+    private void OpenFolder(TileModel folder, bool animate, bool beginRename = false)
+    {
+        _closingFolders.Remove(folder);
+        bool wasOpen = folder.IsOpen;
+        folder.IsOpen = true;                 // adds the section to the group's tile panel
+        TilesScroll.UpdateLayout();           // creates it now, so its first frame is the collapsed one
+        var section = FindSection(folder);
+        if (section != null)
         {
-            FolderOverlay.Visibility = Visibility.Collapsed;
+            if (animate && Motion.Enabled && !wasOpen)
+            {
+                TilePanel.SetSectionProgress(section, 0);
+                Motion.Run(section, TilePanel.SectionProgressProperty, 1, Motion.Normal, Motion.Enter, done: () => RevealSection(section));
+            }
+            else RevealSection(section);
+        }
+        if (beginRename) BeginGroupRename(folder.Items!);
+    }
+
+    /// <summary>Scrolls just enough to show the whole section (or as much as fits).</summary>
+    private void RevealSection(FrameworkElement section)
+    {
+        if (!section.IsVisible || TilesScroll.ViewportHeight <= 0) return;
+        try
+        {
+            var r = section.TransformToVisual(TilesScroll).TransformBounds(new Rect(0, 0, section.ActualWidth, section.ActualHeight));
+            double overflow = r.Bottom - TilesScroll.ViewportHeight + 8;
+            if (overflow > 0) TilesScroll.ScrollToVerticalOffset(TilesScroll.VerticalOffset + Math.Min(overflow, Math.Max(0, r.Top - 4)));
+        }
+        catch (InvalidOperationException) { }
+    }
+
+    private void CloseFolder(TileModel folder, bool animate)
+    {
+        if (!folder.IsOpen) return;
+        if (folder.Items is { IsEditing: true } g) g.IsEditing = false;   // abandon a rename in progress
+        var section = animate && Motion.Enabled ? FindSection(folder) : null;
+        if (section == null)
+        {
+            _closingFolders.Remove(folder);
+            folder.IsOpen = false;
             return;
         }
-        Motion.FadeOut(FolderOverlay, () =>
+        _closingFolders.Add(folder);
+        Motion.Run(section, TilePanel.SectionProgressProperty, 0, Motion.Fast, Motion.Exit, done: () =>
         {
-            if (_openFolder != null) return;   // reopened meanwhile
-            FolderOverlay.Visibility = Visibility.Collapsed;
-            Motion.Set(FolderOverlay, OpacityProperty, 1);
+            if (!_closingFolders.Remove(folder)) return;   // reopened meanwhile
+            folder.IsOpen = false;
         });
     }
 
-    private void FolderOverlay_MouseDown(object sender, MouseButtonEventArgs e)
+    private void CloseAllFoldersNow()
     {
-        CloseFolderOverlay();
-        e.Handled = true;
+        _closingFolders.Clear();
+        _model.CloseAllFolders();
     }
 
-    private void FolderPanel_MouseDown(object sender, MouseButtonEventArgs e) => e.Handled = true;   // clicks on the panel itself do not close it
+    // ---------- the section's header ----------
 
-    private void FolderApp_Click(object sender, RoutedEventArgs e)
+    private void FolderHeader_MouseDown(object sender, MouseButtonEventArgs e)
     {
-        if (((FrameworkElement)sender).DataContext is not AppEntry app) return;
-        CloseFolderOverlay(instant: true);
-        Launch(app);
-    }
-
-    private void FolderApp_RightClick(object sender, MouseButtonEventArgs e)
-    {
-        if (((FrameworkElement)sender).DataContext is not AppEntry app || _openFolder is not { } folder) return;
-        e.Handled = true;
-
-        var items = BuildAppMenu(app, null);
-        items.Insert(0, new FlyoutItem
+        if (e.ClickCount == 2 && ((FrameworkElement)sender).DataContext is TileGroup { IsFolderGroup: true } g)
         {
-            Text = "Remove from folder", Glyph = "\uE711",
-            Click = () =>
-            {
-                _model.RemoveFromFolder(folder, app.Id);
-                bool stillAFolder = folder.IsFolderTile && folder.ChildIds!.Count >= 2 && _model.Groups.Any(g => g.Tiles.Contains(folder));
-                if (stillAFolder && _openFolder != null) OpenFolderOverlayAgain(folder);
-                else CloseFolderOverlay(instant: true);
-            }
-        });
-        items.Insert(1, FlyoutItem.Separator());
-        ShowFlyoutAtCursor(items);
+            e.Handled = true;
+            BeginGroupRename(g);
+        }
     }
 
-    private void OpenFolderOverlayAgain(TileModel folder)
+    private void FolderHeader_RightClick(object sender, MouseButtonEventArgs e)
     {
-        var apps = (folder.ChildIds ?? new List<string>()).Select(id => _model.FindApp(id)).OfType<AppEntry>().ToList();
-        FolderItems.ItemsSource = apps;
+        if (((FrameworkElement)sender).DataContext is not TileGroup { OwnerFolder: { } folder }) return;
+        e.Handled = true;
+        ShowFlyoutAtCursor(BuildFolderTileMenu(folder));
     }
 
     private List<FlyoutItem> BuildFolderTileMenu(TileModel tile)
     {
-        var app = tile.App!;
         return new List<FlyoutItem>
         {
             new()
@@ -113,10 +127,42 @@ public partial class MainWindow
                 }).ToList()
             },
             BuildColorMenu(tile),
-            new() { Text = "Rename", Glyph = "\uE8AC", Click = () => BeginRename(app) },
+            // Renames in the section's header (deferred like BeginRename, so the closing menu does not steal focus back).
+            new() { Text = "Rename", Glyph = "\uE8AC", Click = () => Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, new Action(() => OpenFolder(tile, animate: true, beginRename: true))) },
             FlyoutItem.Separator(),
             new() { Text = "Ungroup", Glyph = "\uE711", Click = () => _model.Ungroup(tile) },
             new() { Text = "Unpin folder", Glyph = "\uE77A", Click = () => _model.UnpinFolder(tile) }
         };
+    }
+
+    // ---------- helpers shared with the drag code ----------
+
+    /// <summary>The tile's button inside the tile pane (null when it is not on screen).</summary>
+    private FrameworkElement? FindTileButton(TileModel tile)
+    {
+        var panels = new List<TilePanel>();
+        CollectChildren(TilesScroll, panels);
+        foreach (var panel in panels)
+            foreach (UIElement child in panel.Children)
+                if (child is ContentPresenter { Content: TileModel m } cp && ReferenceEquals(m, tile)
+                    && VisualTreeHelper.GetChildrenCount(cp) > 0 && VisualTreeHelper.GetChild(cp, 0) is FrameworkElement inner)
+                    return inner;
+        return null;
+    }
+
+    /// <summary>A short "pop" on a tile once the layout has settled: confirms a folder was made or joined.</summary>
+    private void PopTile(TileModel? tile)
+    {
+        if (tile == null || !Motion.Enabled) return;
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
+        {
+            if (FindTileButton(tile) is not { } el || !ReferenceEquals(el.RenderTransform, Transform.Identity)) return;
+            var scale = new ScaleTransform(0.8, 0.8);
+            el.RenderTransformOrigin = new Point(0.5, 0.5);
+            el.RenderTransform = scale;
+            Motion.Run(scale, ScaleTransform.ScaleYProperty, 1, Motion.Normal, Motion.Enter);
+            Motion.Run(scale, ScaleTransform.ScaleXProperty, 1, Motion.Normal, Motion.Enter,
+                done: () => { if (ReferenceEquals(el.RenderTransform, scale)) el.RenderTransform = Transform.Identity; });
+        }));
     }
 }

@@ -190,7 +190,7 @@ internal static class NativeMethods
     public static extern bool CloseHandle(IntPtr hObject);
 
 
-    public const uint WM_SIZING = 0x0214, WM_EXITSIZEMOVE = 0x0232;
+    public const uint WM_SIZING = 0x0214, WM_ENTERSIZEMOVE = 0x0231, WM_EXITSIZEMOVE = 0x0232;
 
     [StructLayout(LayoutKind.Sequential)]
     public struct MARGINS { public int Left, Right, Top, Bottom; }

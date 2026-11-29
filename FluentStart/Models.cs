@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.Linq;
 using System.ComponentModel;
 using System.IO;
 using System.Runtime.CompilerServices;
@@ -106,9 +107,11 @@ public sealed class AppEntry : Observable
     public Brush? TileBrush
     {
         get => _tileBrush;
-        internal set { if (Set(ref _tileBrush, value)) Raise(nameof(HasIconColor)); }
+        internal set { if (Set(ref _tileBrush, value)) { Raise(nameof(HasIconColor)); Raise(nameof(TileLabelBrush)); } }
     }
     public bool HasIconColor => _tileBrush != null;
+    /// <summary>Black or white label text, whichever contrasts more with <see cref="TileBrush"/>.</summary>
+    public Brush TileLabelBrush => _tileBrush is SolidColorBrush b ? TileColors.LabelOn(b.Color) : Brushes.White;
 
     internal void UpdateOriginal(string name)
     {
@@ -236,10 +239,27 @@ public sealed class TileModel : Observable
 
     public string AppId { get; }
 
-    /// <summary>Ids of the apps inside a folder tile (dropped tile-on-tile); null for an ordinary tile.</summary>
-    public List<string>? ChildIds { get; set; }
-    public bool IsFolderTile => ChildIds != null;
+    /// <summary>
+    /// The tiles inside a folder tile (made by dropping a tile on a tile); null for an ordinary tile. They form a tile grid of their own,
+    /// shown as a section under the folder's row while the folder is open, and they are laid out and resized like any group's tiles.
+    /// </summary>
+    public TileGroup? Items { get; private set; }
+    public bool IsFolderTile => Items != null;
     public string FolderName { get; set; } = "Folder";
+
+    /// <summary>Ids of the apps inside the folder, in grid order (empty for an ordinary tile).</summary>
+    public IReadOnlyList<string> ChildIds => Items == null ? Array.Empty<string>() : Items.Tiles.Select(t => t.AppId).ToList();
+
+    /// <summary>Turns this tile into a (still empty) folder.</summary>
+    internal void InitFolder()
+    {
+        Items = new TileGroup(FolderName) { OwnerFolder = this };
+        Raise(nameof(IsFolderTile));
+    }
+
+    private bool _isOpen;
+    /// <summary>Whether the folder's section is showing under its row. Not saved: folders start closed.</summary>
+    public bool IsOpen { get => _isOpen; set => Set(ref _isOpen, value); }
 
     public AppEntry? App
     {
@@ -324,7 +344,50 @@ public sealed class TileGroup : Observable
     private bool _isEditing;
     private string _editText = "";
 
-    public TileGroup(string name) { _name = name; }
+    private readonly HashSet<TileModel> _hooked = new();
+
+    public TileGroup(string name)
+    {
+        _name = name;
+        Tiles.CollectionChanged += (_, _) => TilesChanged();
+    }
+
+    /// <summary>Set for the tile grid inside a folder tile (the folder it belongs to); null for the Start menu's own groups.</summary>
+    public TileModel? OwnerFolder { get; internal set; }
+    public bool IsFolderGroup => OwnerFolder != null;
+
+    /// <summary>
+    /// What the group's tile panel shows: the tiles, then the section (the folder's own TileGroup) of every open folder tile.
+    /// Kept in step with <see cref="Tiles"/> by moving/inserting/removing only what changed, so tile visuals are not recreated.
+    /// </summary>
+    public ObservableCollection<object> Display { get; } = new();
+
+    private void TilesChanged()
+    {
+        foreach (var t in _hooked.Where(t => !Tiles.Contains(t)).ToList()) { t.PropertyChanged -= TilePropertyChanged; _hooked.Remove(t); }
+        foreach (var t in Tiles) if (_hooked.Add(t)) t.PropertyChanged += TilePropertyChanged;
+        SyncDisplay();
+    }
+
+    private void TilePropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(TileModel.IsOpen)) SyncDisplay();
+    }
+
+    private void SyncDisplay()
+    {
+        var want = new List<object>(Tiles.Count + 2);
+        want.AddRange(Tiles);
+        foreach (var t in Tiles) if (t.IsFolderTile && t.IsOpen) want.Add(t.Items!);
+        for (int i = 0; i < want.Count; i++)
+        {
+            if (i < Display.Count && ReferenceEquals(Display[i], want[i])) continue;
+            int from = -1;
+            for (int j = i + 1; j < Display.Count; j++) if (ReferenceEquals(Display[j], want[i])) { from = j; break; }
+            if (from > i) Display.Move(from, i); else Display.Insert(i, want[i]);
+        }
+        while (Display.Count > want.Count) Display.RemoveAt(Display.Count - 1);
+    }
 
     public string Name { get => _name; set => Set(ref _name, value); }
     public bool IsEditing { get => _isEditing; set => Set(ref _isEditing, value); }

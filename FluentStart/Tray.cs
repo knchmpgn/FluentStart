@@ -47,7 +47,6 @@ internal sealed class Tray : IDisposable
             Choice("Theme", "\uE790", Enum.GetValues<ThemeChoice>(), () => _s.Theme, v => _s.Theme = v),
             Choice("Backdrop", "\uE7F4", Enum.GetValues<BackdropChoice>(), () => _s.Backdrop, v => _s.Backdrop = v),
             Choice("Alignment", "\uE8E4", Enum.GetValues<AlignChoice>(), () => _s.Align, v => _s.Align = v),
-            Choice("View", "\uE80A", Enum.GetValues<StartViewMode>(), () => _s.ViewMode, v => _s.ViewMode = v),
             new() { Text = "Start with Windows", Glyph = "\uE7E8", IsChecked = Startup.IsEnabled(), Click = () => Startup.SetEnabled(!Startup.IsEnabled()) },
             FlyoutItem.Separator(),
             new() { Text = "Refresh app list", Glyph = "\uE72C", Click = _refreshApps },

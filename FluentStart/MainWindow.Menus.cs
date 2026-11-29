@@ -130,6 +130,8 @@ public partial class MainWindow
                 }).ToList()
             });
         if (tile != null) items.Add(BuildColorMenu(tile));
+        if (tile != null && _model.FolderOf(app.Id) is { } ownerFolder)
+            items.Add(new FlyoutItem { Text = "Remove from folder", Glyph = "\uE711", Click = () => _model.RemoveFromFolder(ownerFolder, app.Id) });   // back to a Small tile beside the folder
         if (!inSearch) items.Add(new FlyoutItem { Text = "Rename", Glyph = "\uE8AC", Click = () => BeginRename(app) });   // the rename box lives in the list / on the tile
         if (app.IsRenamed) items.Add(new FlyoutItem { Text = "Reset name", Glyph = "\uE777", Click = () => _model.Rename(app, "") });
         // "Hide from list" belongs to the app list only; a tile is never hidden from here.
