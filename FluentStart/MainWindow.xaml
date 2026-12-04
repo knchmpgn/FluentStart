@@ -26,8 +26,8 @@
     <!-- App-list row geometry: the ONE definition shared by app rows and letter-header rows, so their hover rectangles cannot diverge.
          Hover rect = row Grid minus RowMargin; the icon's left edge and the header letter's ink both sit at RowPadding.Left inside it. -->
     <sys:Double x:Key="RowHeight">40</sys:Double>
-    <Thickness x:Key="RowMargin">12,1,12,1</Thickness>
-    <Thickness x:Key="RowPadding">16,0,12,0</Thickness>
+    <Thickness x:Key="RowMargin">14,1,18,1</Thickness>   <!-- left 14 = the search box's left edge; right 18 + AppList right margin 4 = the 22 DIP gap the search box leaves. Hover rects span exactly the search box. -->
+    <Thickness x:Key="RowPadding">14,0,12,0</Thickness>   <!-- left 14 (was 16) so the icon / header letter stay put while the hover rect moved 2 DIP left -->
     <CornerRadius x:Key="RowCorner">6</CornerRadius>
     <sys:Double x:Key="RowIconSize">24</sys:Double>
     <GridLength x:Key="RowIconColumn">24</GridLength>
@@ -265,7 +265,7 @@
     </Style>
 
     <Style x:Key="ResultItemStyle" TargetType="ListBoxItem">
-      <Setter Property="Margin" Value="6,1"/>
+      <Setter Property="Margin" Value="6,1,16,1"/>
       <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
       <Setter Property="Template">
         <Setter.Value>
@@ -443,7 +443,7 @@
     <ListBox x:Name="AppList" Grid.Column="1" Grid.Row="1"
              ItemsSource="{Binding AppsView}"
              Loaded="AppList_Loaded"
-             Background="Transparent" BorderThickness="0" Margin="0,4,4,0"
+             Background="Transparent" BorderThickness="0" Padding="0" Margin="0,4,4,0"
              ItemContainerStyle="{StaticResource AppItemStyle}"
              AutomationProperties.Name="Apps"
              ScrollViewer.HorizontalScrollBarVisibility="Disabled"
@@ -691,7 +691,7 @@
 
       <ListBox x:Name="ResultsList" Grid.Row="1" ItemsSource="{Binding ResultsView}"
                SelectedItem="{Binding Selected, Mode=TwoWay}"
-               Background="Transparent" BorderThickness="0" Margin="6,0,6,0"
+               Background="Transparent" BorderThickness="0" Padding="0" Margin="6,0,6,0"
                ItemContainerStyle="{StaticResource ResultItemStyle}"
                AutomationProperties.Name="Search results"
                ScrollViewer.HorizontalScrollBarVisibility="Disabled"
@@ -699,6 +699,25 @@
                ScrollViewer.CanContentScroll="False">
         <ListBox.GroupStyle>
           <GroupStyle>
+            <!-- same explicit container as the app list: no margin/padding inherited from the default GroupItem template, so rows start/end exactly at the item margins -->
+            <GroupStyle.ContainerStyle>
+              <Style TargetType="GroupItem">
+                <Setter Property="Margin" Value="0"/>
+                <Setter Property="Padding" Value="0"/>
+                <Setter Property="HorizontalAlignment" Value="Stretch"/>
+                <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                <Setter Property="Template">
+                  <Setter.Value>
+                    <ControlTemplate TargetType="GroupItem">
+                      <StackPanel HorizontalAlignment="Stretch">
+                        <ContentPresenter HorizontalAlignment="Stretch"/>
+                        <ItemsPresenter HorizontalAlignment="Stretch"/>
+                      </StackPanel>
+                    </ControlTemplate>
+                  </Setter.Value>
+                </Setter>
+              </Style>
+            </GroupStyle.ContainerStyle>
             <GroupStyle.HeaderTemplate>
               <DataTemplate>
                 <TextBlock Text="{Binding Name}" FontSize="12" FontWeight="SemiBold" Margin="12,8,0,4"

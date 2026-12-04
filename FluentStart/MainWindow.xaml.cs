@@ -1154,7 +1154,7 @@ public partial class MainWindow : Window
         else
         {
             SearchHost.HorizontalAlignment = HorizontalAlignment.Stretch;
-            SearchHost.Margin = new Thickness(12, 8, 22, 12);   // right edge in line with the result rows's (and the tile grid's 22 DIP gap)
+            SearchHost.Margin = new Thickness(12, 8, 22, 12);   // 22 DIP right gap: app-list and result-row hover rects end on this same edge (RowMargin / ResultItemStyle right margins)
             SearchHost.Width = double.NaN;
         }
     }
