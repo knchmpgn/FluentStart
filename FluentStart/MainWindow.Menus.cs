@@ -57,13 +57,15 @@ public partial class MainWindow
     /// drawn between two groups that both have entries):
     ///   Run as administrator
     ///   ---
-    ///   Open file location, Create shortcut, Pin/Unpin from Start, Pin/Unpin from taskbar, other Windows commands (under "More" when many), Uninstall
+    ///   Open file location, Create shortcut, Pin/Unpin from Start, Pin/Unpin from taskbar, other Windows commands (under "More" when many)
     ///   ---
     ///   Rename, Reset name (renamed apps), Hide / Show (list rows only)
     ///   ---
     ///   Resize, Color, Remove from folder (tiles only)
     ///   ---
-    ///   Clear (Most used / Recently added entries only)
+    ///   Uninstall (always the last of the app's own commands)
+    ///   ---
+    ///   Clear List (Most used / Recently added entries only)
     ///   ---
     ///   Recent / Frequent items (the app's jump list)
     /// </summary>
@@ -144,8 +146,8 @@ public partial class MainWindow
             : null;
 
         // Clear the "Most used" / "Recently added" list when invoked from an entry in that section (Windows 10-style).
-        FlyoutItem? clear = section == StartModel.MostUsed ? new FlyoutItem { Text = "Clear", Glyph = "\uE74D", Click = () => _model.ClearMostUsed() }
-            : section == StartModel.RecentlyAdded ? new FlyoutItem { Text = "Clear", Glyph = "\uE74D", Click = () => _model.ClearRecentlyAdded() }
+        FlyoutItem? clear = section == StartModel.MostUsed ? new FlyoutItem { Text = "Clear List", Glyph = "\uE74D", Click = () => _model.ClearMostUsed() }
+            : section == StartModel.RecentlyAdded ? new FlyoutItem { Text = "Clear List", Glyph = "\uE74D", Click = () => _model.ClearRecentlyAdded() }
             : null;
 
         // Jump list: recent / frequent items of the app (e.g. Word's recent documents).
@@ -170,9 +172,10 @@ public partial class MainWindow
             items.AddRange(present);
         }
         Group(admin);
-        Group(new[] { location, shortcut, pin, taskbar }.Concat(otherItems).Append(uninstall).ToArray());
+        Group(new[] { location, shortcut, pin, taskbar }.Concat(otherItems).ToArray());
         Group(rename, resetName, hide);
         Group(tileItems.ToArray());
+        Group(uninstall);
         Group(clear);
         Group(jumpItems.ToArray());
         return items;
