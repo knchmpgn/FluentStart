@@ -452,7 +452,7 @@ public sealed class SearchPageModel : Observable
         if (isDir)
             r.Actions.Add(new SearchAction("Open in terminal", "\uE756", () => OpenTerminal(path)));
         r.Actions.Add(new SearchAction("Copy name", "\uE8C8", () => TryCopy(Path.GetFileName(path.TrimEnd('\\')))));
-        r.Actions.Add(new SearchAction("Create shortcut", "\uE718", () => { try { MainWindow.CreateShortcutFromPath(path); } catch { } }));
+        r.Actions.Add(new SearchAction("Create shortcut", "\uE8AD", () => { try { MainWindow.CreateShortcutFromPath(path); } catch { } }));
         r.Actions.Add(new SearchAction("Copy file", "\uE8C8", () => TryCopyFile(path)));
         r.Actions.Add(new SearchAction("Properties", "\uE946", () => ShowProperties(path)));
     }

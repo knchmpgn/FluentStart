@@ -101,7 +101,7 @@ public partial class MainWindow
                 ? new FlyoutItem { Text = "Open file location", Glyph = "\uE838", Click = () => { Reveal(app.Path!); HideMenu(); } }
                 : null);
         var shortcut = !string.IsNullOrWhiteSpace(app.Path)
-            ? new FlyoutItem { Text = "Create shortcut", Glyph = "\uE718", Click = () => { CreateShortcut(app); HideMenu(); } }
+            ? new FlyoutItem { Text = "Create shortcut", Glyph = "\uE8AD", Click = () => { CreateShortcut(app); HideMenu(); } }
             : null;
         var pin = new FlyoutItem
         {
