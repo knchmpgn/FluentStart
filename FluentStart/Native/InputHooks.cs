@@ -22,7 +22,7 @@ internal sealed class InputHooks : IDisposable
     private Thread? _thread;
     private uint _threadId;
     private IntPtr _kbHook, _msHook;
-    private bool _winDown, _otherKey, _swallowedDown;
+    private bool _winDown, _otherKey, _swallowedDown, _swallowEscUp;
     private volatile bool _stopRequested;
     private int _disposed;
 
@@ -112,6 +112,19 @@ internal sealed class InputHooks : IDisposable
                     bool up = msg == WM_KEYUP || msg == WM_SYSKEYUP;
                     bool isWin = vk == VK_LWIN || vk == VK_RWIN;
 
+                    // Ctrl+Esc is the other built-in way to open the native Start menu. Swallow both halves of the Esc press so the shell never sees it.
+                    if (vk == 0x1B)
+                    {
+                        if (up && _swallowEscUp) { _swallowEscUp = false; return (IntPtr)1; }
+                        if (down && EnableWinKey && !_winDown && CtrlAlone())
+                        {
+                            bool firstPress = !_swallowEscUp;   // key auto-repeat must not toggle the menu again and again
+                            _swallowEscUp = true;
+                            if (firstPress) Trigger?.Invoke();
+                            return (IntPtr)1;
+                        }
+                    }
+
                     if (isWin)
                     {
                         if (EnableWinKey)
@@ -158,6 +171,10 @@ internal sealed class InputHooks : IDisposable
                 {
                     int x = Marshal.ReadInt32(lParam), y = Marshal.ReadInt32(lParam, 4);   // MSLLHOOKSTRUCT.pt
 
+                    // A new press means the previously swallowed one never delivered its release (secure desktop, a skipped hook call).
+                    // Forget it, or that stale flag would eat the release of an unrelated click and leave the target window thinking the button is held.
+                    if (msg == WM_LBUTTONDOWN) _swallowedDown = false;
+
                     if (msg == WM_LBUTTONUP && _swallowedDown)
                     {
                         _swallowedDown = false;
@@ -180,6 +197,11 @@ internal sealed class InputHooks : IDisposable
         catch (Exception ex) { Log.WarnOnce("msproc", "Mouse hook error", ex); }
         return CallNextHookEx(_msHook, nCode, wParam, lParam);
     }
+
+    private static bool CtrlAlone() =>
+        (GetAsyncKeyState(0x11) & 0x8000) != 0      // VK_CONTROL
+        && (GetAsyncKeyState(0x10) & 0x8000) == 0   // VK_SHIFT (Ctrl+Shift+Esc is Task Manager)
+        && (GetAsyncKeyState(0x12) & 0x8000) == 0;  // VK_MENU
 
     private bool IsInsideStartButton(int x, int y)
     {

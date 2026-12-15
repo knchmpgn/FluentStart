@@ -47,8 +47,24 @@ public partial class App : Application
 
     protected override void OnStartup(StartupEventArgs e)
     {
-        _mutex = new Mutex(true, @"Local\FluentStart.Singleton", out bool created);
-        if (!created) { Shutdown(); return; }
+        bool created;
+        try { _mutex = new Mutex(true, @"Local\FluentStart.Singleton", out created); }
+        catch (UnauthorizedAccessException) { created = false; }   // the name is owned by an elevated instance (e.g. the logon task): FluentStart is already running
+        if (!created)
+        {
+            // Not the running instance: say so in the log so this exit is never mistaken for the real one quitting.
+            Log.Info($"Another FluentStart is already running; this launch (pid={Environment.ProcessId}) exits.");
+            Shutdown();
+            return;
+        }
+
+        // Fully portable: settings and data live next to the exe and never fall back to %AppData%. Say so instead of silently splitting them.
+        if (Storage.WriteError != null)
+        {
+            MessageBox.Show(Storage.WriteError, "FluentStart", MessageBoxButton.OK, MessageBoxImage.Error);
+            Shutdown(1);
+            return;
+        }
         base.OnStartup(e);
 
         DispatcherUnhandledException += (_, a) =>
@@ -62,7 +78,9 @@ public partial class App : Application
                             Path.Combine(Storage.DataDir, "log.txt"), "FluentStart", MessageBoxButton.OK, MessageBoxImage.Error);
             Shutdown(1);
         };
-        AppDomain.CurrentDomain.UnhandledException += (_, a) => Log.Warn("Unhandled exception: " + a.ExceptionObject);
+        AppDomain.CurrentDomain.UnhandledException += (_, a) => Log.Warn($"Unhandled exception (terminating={a.IsTerminating}): " + a.ExceptionObject);
+        TaskScheduler.UnobservedTaskException += (_, a) => { Log.Warn("Unobserved task exception", a.Exception); a.SetObserved(); };
+        SessionEnding += (_, a) => Log.Info("Session ending: " + a.ReasonSessionEnding);
 
         bool dumpTaskbar = e.Args.Contains("--dump-taskbar", StringComparer.OrdinalIgnoreCase);
         bool dumpApps = e.Args.Contains("--dump-apps", StringComparer.OrdinalIgnoreCase);
@@ -77,7 +95,7 @@ public partial class App : Application
 
         bool noHooks = e.Args.Contains("--no-hooks", StringComparer.OrdinalIgnoreCase);
         bool safe = e.Args.Contains("--safe", StringComparer.OrdinalIgnoreCase);
-        Log.Info($"Starting (noHooks={noHooks}, safe={safe})");
+        Log.Info($"Starting (pid={Environment.ProcessId}, elevated={IsElevated()}, noHooks={noHooks}, safe={safe})");
 
         _settings = safe ? new Settings { Persist = false } : (Storage.Load<Settings>("settings.json") ?? new Settings());
         _model = new StartModel(_settings);
@@ -88,7 +106,7 @@ public partial class App : Application
         _win.MenuShowing += () =>
         {
             // Native enumeration is cheap, so refresh sooner (catches Store-app installs/uninstalls the .lnk watcher can't see).
-            _ = RefreshStartButtonAsync();
+            _ = RefreshStartButtonAsync(full: false);
             const double maxAgeMinutes = 0.5;
             if ((DateTime.UtcNow - _lastCatalog).TotalMinutes > maxAgeMinutes) _ = RefreshCatalogAsync();
         };
@@ -105,9 +123,13 @@ public partial class App : Application
         _ = RefreshCatalogAsync();
         WatchStartMenuFolders();
 
-        _locator.Refresh().GetAwaiter().GetResult();   // ensure the Start-button rects are known before any hook can fire
+        // First lookup runs in the background (it used to block the UI thread for the whole UI Automation search). The Start-button hook stays off
+        // until the button is found (EnableStartButton below), so nothing is swallowed before its position is known.
+        _ = RefreshStartButtonAsync();
         string? hookWarning = null;
-        _locatorTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };   // events (show, TaskbarCreated, display change) cover most changes
+        // The cheap poll only re-reads one property of the known button element. It has to be frequent: with a centered taskbar the Start button
+        // moves whenever an app opens or closes, and a click on a stale rectangle falls through to the native Start menu.
+        _locatorTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
         _locatorTimer.Tick += (_, _) => _ = RefreshStartButtonAsync(full: false);
         _locatorTimer.Start();
 
@@ -310,6 +332,7 @@ public partial class App : Application
         _win.ApplyFonts();
         _settingsWin?.ApplyFonts();
         _model.RefreshView();   // hidden-app visibility, sections
+        _tray?.ApplyVisibility();   // "Hide tray icon" used to take effect only after a restart
         if (_hooks != null)
         {
             _hooks.EnableWinKey = _settings.EnableWinKey;
@@ -435,8 +458,19 @@ public partial class App : Application
     /// <summary>Get current dark mode state for syncing settings window.</summary>
     public bool GetDarkMode() => _dark;
 
+    private static bool IsElevated()
+    {
+        try
+        {
+            using var id = System.Security.Principal.WindowsIdentity.GetCurrent();
+            return new System.Security.Principal.WindowsPrincipal(id).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
+        }
+        catch { return false; }
+    }
+
     protected override void OnExit(ExitEventArgs e)
     {
+        if (_tray != null) Log.Info($"Exiting (pid={Environment.ProcessId}, code={e.ApplicationExitCode})");   // only the fully started instance
         _hooks?.Dispose();
         _hooks = null;
         _tray?.Dispose();

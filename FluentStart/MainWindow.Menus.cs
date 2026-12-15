@@ -65,7 +65,7 @@ public partial class MainWindow
     ///   ---
     ///   Uninstall (always the last of the app's own commands)
     ///   ---
-    ///   Clear List (Most used / Recently added entries only)
+    ///   Clear list (Most used / Recently added entries only)
     ///   ---
     ///   Recent / Frequent items (the app's jump list)
     /// </summary>
@@ -146,8 +146,8 @@ public partial class MainWindow
             : null;
 
         // Clear the "Most used" / "Recently added" list when invoked from an entry in that section (Windows 10-style).
-        FlyoutItem? clear = section == StartModel.MostUsed ? new FlyoutItem { Text = "Clear List", Glyph = "\uE74D", Click = () => _model.ClearMostUsed() }
-            : section == StartModel.RecentlyAdded ? new FlyoutItem { Text = "Clear List", Glyph = "\uE74D", Click = () => _model.ClearRecentlyAdded() }
+        FlyoutItem? clear = section == StartModel.MostUsed ? new FlyoutItem { Text = "Clear list", Glyph = "\uE75C", Click = () => _model.ClearMostUsed() }
+            : section == StartModel.RecentlyAdded ? new FlyoutItem { Text = "Clear list", Glyph = "\uE75C", Click = () => _model.ClearRecentlyAdded() }
             : null;
 
         // Jump list: recent / frequent items of the app (e.g. Word's recent documents).

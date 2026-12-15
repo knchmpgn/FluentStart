@@ -13,32 +13,38 @@ internal static class Storage
         Converters = { new JsonStringEnumConverter() }
     };
 
-    /// <summary>Portable: ./data next to the exe; falls back to %AppData%\FluentStart if not writable.</summary>
-    public static string DataDir { get; private set; } = ResolveDataDir();
+    /// <summary>
+    /// Portable: always ./data next to the exe. There is deliberately no fallback to %AppData%, which would silently split the settings from
+    /// the application folder; when ./data cannot be written <see cref="WriteError"/> says why and startup reports it.
+    /// </summary>
+    public static string DataDir { get; private set; } = Path.Combine(AppContext.BaseDirectory, "data");
+
+    /// <summary>Null when <see cref="DataDir"/> is writable; otherwise a message for the user.</summary>
+    public static string? WriteError { get; private set; } = CheckWritable(DataDir);
 
     /// <summary>Test hook: redirect all persistence to another directory.</summary>
     internal static void UseDirectory(string path)
     {
         Directory.CreateDirectory(path);
         DataDir = path;
+        WriteError = null;
     }
 
-    private static string ResolveDataDir()
+    private static string? CheckWritable(string dir)
     {
         try
         {
-            string portable = Path.Combine(AppContext.BaseDirectory, "data");
-            Directory.CreateDirectory(portable);
-            string probe = Path.Combine(portable, ".w");
+            Directory.CreateDirectory(dir);
+            string probe = Path.Combine(dir, ".w");
             File.WriteAllText(probe, "");
             File.Delete(probe);
-            return portable;
+            return null;
         }
-        catch
+        catch (Exception ex)
         {
-            string fb = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "FluentStart");
-            Directory.CreateDirectory(fb);
-            return fb;
+            return "FluentStart keeps all of its settings and data in a \"data\" folder next to FluentStart.exe, but it cannot write to:\n\n"
+                 + dir + "\n\n" + ex.Message
+                 + "\n\nMove the FluentStart folder to a location you can write to (for example a folder on another drive) and start it again.";
         }
     }
 
