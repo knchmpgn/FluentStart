@@ -57,7 +57,9 @@ public partial class MainWindow
     /// drawn between two groups that both have entries):
     ///   Run as administrator
     ///   ---
-    ///   Open file location, Create shortcut, Pin/Unpin from Start, Pin/Unpin from taskbar, other Windows commands (under "More" when many)
+    ///   Open file location
+    ///   ---
+    ///   Create shortcut, Pin/Unpin from Start, Pin/Unpin from taskbar, other Windows commands (under "More" when many)
     ///   ---
     ///   Rename, Reset name (renamed apps), Hide / Show (list rows only)
     ///   ---
@@ -172,7 +174,8 @@ public partial class MainWindow
             items.AddRange(present);
         }
         Group(admin);
-        Group(new[] { location, shortcut, pin, taskbar }.Concat(otherItems).ToArray());
+        Group(location);
+        Group(new[] { shortcut, pin, taskbar }.Concat(otherItems).ToArray());
         Group(rename, resetName, hide);
         Group(tileItems.ToArray());
         Group(uninstall);
