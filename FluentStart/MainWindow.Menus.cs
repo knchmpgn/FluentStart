@@ -63,7 +63,7 @@ public partial class MainWindow
     ///   ---
     ///   Rename, Reset name (renamed apps), Hide / Show (list rows only)
     ///   ---
-    ///   Resize, Color, Remove from folder (tiles only)
+    ///   Color, Resize, Remove from folder (tiles only)
     ///   ---
     ///   Uninstall (always the last of the app's own commands)
     ///   ---
@@ -128,6 +128,7 @@ public partial class MainWindow
         var tileItems = new List<FlyoutItem>();
         if (tile != null)
         {
+            tileItems.Add(BuildColorMenu(tile));
             tileItems.Add(new FlyoutItem
             {
                 Text = "Resize", Glyph = "\uE740",
@@ -136,7 +137,6 @@ public partial class MainWindow
                     Text = size.ToString(), IsChecked = tile.Size == size, Click = () => _model.Resize(tile, size)
                 }).ToList()
             });
-            tileItems.Add(BuildColorMenu(tile));
             if (_model.FolderOf(app.Id) is { } ownerFolder)
                 tileItems.Add(new FlyoutItem { Text = "Remove from folder", Glyph = "\uE711", Click = () => _model.RemoveFromFolder(ownerFolder, app.Id) });   // back to a Small tile beside the folder
         }
